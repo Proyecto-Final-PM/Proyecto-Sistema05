@@ -1,11 +1,11 @@
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
-import '../../models/solicitud.dart';
 import '../../models/enums.dart';
+import '../../models/solicitud.dart';
 import '../../providers/solicitud_provider.dart';
+import '../formulario/formulario.dart';
 
 class ListadoScreen extends StatefulWidget {
   const ListadoScreen({super.key});
@@ -271,6 +271,9 @@ class _ListadoScreenState extends State<ListadoScreen> {
     final nombreCategoria =
         categoria.isNotEmpty ? categoria.first.nombre : 'Categoría';
 
+    final puedeEditar =
+        !solicitud.cancelada && solicitud.estado == EstadoSolicitud.solicitada;
+
     return Card(
       elevation: 1,
       clipBehavior: Clip.antiAlias,
@@ -341,19 +344,39 @@ class _ListadoScreenState extends State<ListadoScreen> {
                 ),
               ],
               const SizedBox(height: 12),
-              Align(
-                alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.detalle,
-                      arguments: solicitud.id,
-                    );
-                  },
-                  icon: const Icon(Icons.visibility_outlined),
-                  label: const Text('Ver detalle'),
-                ),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.end,
+                children: [
+                  if (puedeEditar)
+                    TextButton.icon(
+                      onPressed: () async {
+                        final actualizada = await Navigator.push<bool>(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) =>
+                                FormularioScreen(solicitudInicial: solicitud),
+                          ),
+                        );
+
+                        if (actualizada == true && context.mounted) {
+                          await provider.cargarSolicitudes();
+                        }
+                      },
+                      icon: const Icon(Icons.edit_outlined),
+                      label: const Text('Editar'),
+                    ),
+                  TextButton.icon(
+                    onPressed: () {
+                      Navigator.pushNamed(
+                        context,
+                        AppRoutes.detalle,
+                        arguments: solicitud.id,
+                      );
+                    },
+                    icon: const Icon(Icons.visibility_outlined),
+                    label: const Text('Ver detalle'),
+                  ),
+                ],
               ),
             ],
           ),

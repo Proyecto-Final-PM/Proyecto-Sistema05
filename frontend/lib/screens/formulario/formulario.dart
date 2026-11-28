@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
+import '../../models/categoria.dart';
 import '../../models/solicitud.dart';
 import '../../providers/solicitud_provider.dart';
 
@@ -24,11 +25,11 @@ class _FormularioScreenState extends State<FormularioScreen> {
   late final TextEditingController _latitudCtrl;
   late final TextEditingController _longitudCtrl;
 
-  final List<Map<String, dynamic>> _categoriasEjemplo = [
-    {'id': 1, 'nombre': 'PET y Plásticos'},
-    {'id': 2, 'nombre': 'Cartón y Papel'},
-    {'id': 3, 'nombre': 'Aluminio y Metales'},
-    {'id': 4, 'nombre': 'Vidrio'},
+  final List<Categoria> _categoriasRespaldo = [
+    Categoria(id: 1, nombre: 'PET y Plásticos'),
+    Categoria(id: 2, nombre: 'Cartón y Papel'),
+    Categoria(id: 3, nombre: 'Aluminio y Metales'),
+    Categoria(id: 4, nombre: 'Vidrio'),
   ];
 
   final List<String> _sugerenciasDescripcion = [
@@ -56,9 +57,14 @@ class _FormularioScreenState extends State<FormularioScreen> {
       text: inicial != null ? inicial.longitud.toString() : '',
     );
     _categoriaSeleccionadaId =
-        inicial?.categoriaId ?? (_categoriasEjemplo.first['id'] as int);
+        inicial?.categoriaId ?? _categoriasRespaldo.first.id;
 
     _descripcionCtrl.addListener(_refrescarContador);
+
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      context.read<SolicitudProvider>().cargarCategorias();
+    });
   }
 
   void _refrescarContador() {
@@ -133,13 +139,24 @@ class _FormularioScreenState extends State<FormularioScreen> {
     });
   }
 
-  void _limpiarFormulario() {
+  void _limpiarFormulario(List<Categoria> categoriasDisponibles) {
+    final inicial = widget.solicitudInicial;
     setState(() {
-      _descripcionCtrl.clear();
-      _direccionCtrl.clear();
-      _latitudCtrl.clear();
-      _longitudCtrl.clear();
-      _categoriaSeleccionadaId = _categoriasEjemplo.first['id'] as int;
+      if (inicial != null) {
+        _descripcionCtrl.text = inicial.descripcion;
+        _direccionCtrl.text = inicial.direccion;
+        _latitudCtrl.text = inicial.latitud.toString();
+        _longitudCtrl.text = inicial.longitud.toString();
+        _categoriaSeleccionadaId = inicial.categoriaId;
+      } else {
+        _descripcionCtrl.clear();
+        _direccionCtrl.clear();
+        _latitudCtrl.clear();
+        _longitudCtrl.clear();
+        _categoriaSeleccionadaId = categoriasDisponibles.isNotEmpty
+            ? categoriasDisponibles.first.id
+            : _categoriasRespaldo.first.id;
+      }
       _hayErrorValidacion = false;
     });
     _formKey.currentState?.reset();
@@ -186,13 +203,25 @@ class _FormularioScreenState extends State<FormularioScreen> {
         _longitudCtrl.text.trim().replaceAll(',', '.'),
       );
 
-      final ok = await provider.crearSolicitud(
-        categoriaId: categoriaId,
-        descripcion: descripcion,
-        direccion: direccion,
-        latitud: latitud,
-        longitud: longitud,
-      );
+      final bool ok;
+      if (_esEdicion) {
+        ok = await provider.actualizarSolicitud(
+          id: widget.solicitudInicial!.id,
+          categoriaId: categoriaId,
+          descripcion: descripcion,
+          direccion: direccion,
+          latitud: latitud,
+          longitud: longitud,
+        );
+      } else {
+        ok = await provider.crearSolicitud(
+          categoriaId: categoriaId,
+          descripcion: descripcion,
+          direccion: direccion,
+          latitud: latitud,
+          longitud: longitud,
+        );
+      }
 
       if (!mounted) return;
 
@@ -201,7 +230,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
           SnackBar(
             behavior: SnackBarBehavior.floating,
             content: Text(
-              provider.errorSolicitudes ?? 'No se pudo guardar la solicitud.',
+              provider.errorSolicitudes ??
+                  (_esEdicion
+                      ? 'No se pudo actualizar la solicitud.'
+                      : 'No se pudo guardar la solicitud.'),
             ),
           ),
         );
@@ -211,12 +243,16 @@ class _FormularioScreenState extends State<FormularioScreen> {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
-          content: const Row(
+          content: Row(
             children: [
-              Icon(Icons.check_circle_outline),
-              SizedBox(width: 10),
+              const Icon(Icons.check_circle_outline),
+              const SizedBox(width: 10),
               Expanded(
-                child: Text('Solicitud registrada correctamente.'),
+                child: Text(
+                  _esEdicion
+                      ? 'Solicitud actualizada correctamente.'
+                      : 'Solicitud registrada correctamente.',
+                ),
               ),
             ],
           ),
@@ -323,6 +359,19 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final textTheme = theme.textTheme;
     final isDark = theme.brightness == Brightness.dark;
 
+    final provider = context.watch<SolicitudProvider>();
+    final categoriasDisponibles = provider.categorias.isNotEmpty
+        ? provider.categorias
+        : _categoriasRespaldo;
+
+    final int? valorDropdown = categoriasDisponibles.any(
+      (c) => c.id == _categoriaSeleccionadaId,
+    )
+        ? _categoriaSeleccionadaId
+        : (categoriasDisponibles.isNotEmpty
+            ? categoriasDisponibles.first.id
+            : null);
+
     final fondoPantalla = isDark
         ? const Color(0xFF0E1310)
         : scheme.surfaceContainerLowest;
@@ -351,9 +400,13 @@ class _FormularioScreenState extends State<FormularioScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: 'Limpiar campos',
-            onPressed: _limpiarFormulario,
-            icon: const Icon(Icons.cleaning_services_outlined),
+            tooltip: _esEdicion ? 'Restaurar datos' : 'Limpiar campos',
+            onPressed: () => _limpiarFormulario(categoriasDisponibles),
+            icon: Icon(
+              _esEdicion
+                  ? Icons.restore_rounded
+                  : Icons.cleaning_services_outlined,
+            ),
           ),
         ],
       ),
@@ -450,22 +503,21 @@ class _FormularioScreenState extends State<FormularioScreen> {
                           ),
                           const SizedBox(height: 12),
                           DropdownButtonFormField<int>(
-                            initialValue: _categoriaSeleccionadaId,
+                            key: ValueKey<int?>(valorDropdown),
+                            initialValue: valorDropdown,
                             dropdownColor: isDark
                                 ? const Color(0xFF202923)
                                 : scheme.surface,
                             decoration: _estiloCampo(
                               context: context,
                               label: 'Categoría',
-                              icono: _iconoPorCategoria(
-                                _categoriaSeleccionadaId,
-                              ),
+                              icono: _iconoPorCategoria(valorDropdown),
                             ),
-                            items: _categoriasEjemplo
+                            items: categoriasDisponibles
                                 .map(
                                   (cat) => DropdownMenuItem<int>(
-                                    value: cat['id'] as int,
-                                    child: Text(cat['nombre'] as String),
+                                    value: cat.id,
+                                    child: Text(cat.nombre),
                                   ),
                                 )
                                 .toList(),

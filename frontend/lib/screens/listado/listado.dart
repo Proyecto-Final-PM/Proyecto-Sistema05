@@ -1,11 +1,13 @@
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
 import '../../models/solicitud.dart';
 import '../../models/enums.dart';
+import '../../models/usuario.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
+import '../formulario/formulario.dart';
 
 class ListadoScreen extends StatefulWidget {
   const ListadoScreen({super.key});
@@ -38,15 +40,11 @@ class _ListadoScreenState extends State<ListadoScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final usuario = context.watch<AuthProvider>().usuario;
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Solicitudes'),
-        centerTitle: false,
-      ),
+      appBar: AppBar(title: const Text('Solicitudes'), centerTitle: false),
       floatingActionButton: FloatingActionButton.extended(
-        onPressed: () {
-          Navigator.pushNamed(context, AppRoutes.formulario);
-        },
+        onPressed: () => _abrirFormulario(),
         icon: const Icon(Icons.add),
         label: const Text('Nueva solicitud'),
       ),
@@ -63,15 +61,36 @@ class _ListadoScreenState extends State<ListadoScreen> {
                     const SizedBox(height: 12),
                     _construirFiltros(provider),
                     const SizedBox(height: 16),
-                    Expanded(
-                      child: _construirContenido(provider),
-                    ),
+                    Expanded(child: _construirContenido(provider, usuario)),
                   ],
                 ),
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  Future<void> _abrirFormulario([Solicitud? solicitud]) async {
+    final guardada = await Navigator.of(context).push<bool>(
+      MaterialPageRoute(
+        builder: (_) => FormularioScreen(
+          solicitudInicial: solicitud,
+          volverAlListado: true,
+        ),
+      ),
+    );
+    if (!mounted || guardada != true) return;
+
+    // El formulario guarda mediante el mismo provider que observa este listado.
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(
+          solicitud == null
+              ? 'Solicitud registrada correctamente.'
+              : 'Solicitud actualizada correctamente.',
+        ),
       ),
     );
   }
@@ -92,9 +111,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
                 },
               )
             : null,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(12),
-        ),
+        border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
       ),
     );
   }
@@ -106,9 +123,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
           initialValue: provider.estadoFiltro,
           decoration: InputDecoration(
             labelText: 'Estado',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
           items: const [
             DropdownMenuItem<String?>(
@@ -139,9 +154,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
           initialValue: provider.categoriaFiltro,
           decoration: InputDecoration(
             labelText: 'Categoría',
-            border: OutlineInputBorder(
-              borderRadius: BorderRadius.circular(12),
-            ),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
           ),
           items: [
             const DropdownMenuItem<int?>(
@@ -173,15 +186,12 @@ class _ListadoScreenState extends State<ListadoScreen> {
     );
   }
 
-  Widget _construirContenido(SolicitudProvider provider) {
+  Widget _construirContenido(SolicitudProvider provider, Usuario? usuario) {
     if (provider.cargandoSolicitudes && provider.solicitudes.isEmpty) {
-      return const Center(
-        child: CircularProgressIndicator(),
-      );
+      return const Center(child: CircularProgressIndicator());
     }
 
-    if (provider.errorSolicitudes != null &&
-        provider.solicitudes.isEmpty) {
+    if (provider.errorSolicitudes != null && provider.solicitudes.isEmpty) {
       return _construirError(provider);
     }
 
@@ -199,7 +209,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
         itemBuilder: (context, index) {
           final solicitud = provider.solicitudes[index];
 
-          return _construirTarjeta(solicitud, provider);
+          return _construirTarjeta(solicitud, provider, usuario);
         },
       ),
     );
@@ -217,10 +227,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 8),
-          Text(
-            provider.errorSolicitudes!,
-            textAlign: TextAlign.center,
-          ),
+          Text(provider.errorSolicitudes!, textAlign: TextAlign.center),
           const SizedBox(height: 16),
           ElevatedButton.icon(
             onPressed: provider.cargarSolicitudes,
@@ -245,10 +252,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
           const SizedBox(height: 16),
           const Text(
             'No hay solicitudes',
-            style: TextStyle(
-              fontSize: 18,
-              fontWeight: FontWeight.bold,
-            ),
+            style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
           const Text(
@@ -263,13 +267,21 @@ class _ListadoScreenState extends State<ListadoScreen> {
   Widget _construirTarjeta(
     Solicitud solicitud,
     SolicitudProvider provider,
+    Usuario? usuario,
   ) {
+    final puedeEditar =
+        usuario != null &&
+        usuario.rol == RolUsuario.usuario &&
+        solicitud.usuarioId == usuario.id &&
+        solicitud.estado == EstadoSolicitud.solicitada &&
+        !solicitud.cancelada;
     final categoria = provider.categorias.where(
       (c) => c.id == solicitud.categoriaId,
     );
 
-    final nombreCategoria =
-        categoria.isNotEmpty ? categoria.first.nombre : 'Categoría';
+    final nombreCategoria = categoria.isNotEmpty
+        ? categoria.first.nombre
+        : 'Categoría';
 
     return Card(
       elevation: 1,
@@ -343,16 +355,27 @@ class _ListadoScreenState extends State<ListadoScreen> {
               const SizedBox(height: 12),
               Align(
                 alignment: Alignment.centerRight,
-                child: TextButton.icon(
-                  onPressed: () {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.detalle,
-                      arguments: solicitud.id,
-                    );
-                  },
-                  icon: const Icon(Icons.visibility_outlined),
-                  label: const Text('Ver detalle'),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  children: [
+                    if (puedeEditar)
+                      TextButton.icon(
+                        onPressed: () => _abrirFormulario(solicitud),
+                        icon: const Icon(Icons.edit_outlined),
+                        label: const Text('Editar'),
+                      ),
+                    TextButton.icon(
+                      onPressed: () {
+                        Navigator.pushNamed(
+                          context,
+                          AppRoutes.detalle,
+                          arguments: solicitud.id,
+                        );
+                      },
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('Ver detalle'),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -370,10 +393,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
         : solicitud.estado.etiquetaVisible;
 
     return Container(
-      padding: const EdgeInsets.symmetric(
-        horizontal: 10,
-        vertical: 6,
-      ),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
       decoration: BoxDecoration(
         color: color.withValues(alpha: 0.12),
         borderRadius: BorderRadius.circular(20),

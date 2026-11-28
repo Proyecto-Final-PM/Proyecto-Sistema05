@@ -1,12 +1,6 @@
 const pool = require('../config/db');
 const historialService = require('./historial.service');
 
-const TRANSICIONES_VALIDAS = {
-    solicitada: 'aceptada',
-    aceptada: 'en_recoleccion',
-    en_recoleccion: 'finalizada'
-};
-
 // Crear errores controlados para que el controlador responda según el contrato.
 function crearError(status, mensaje) {
     const error = new Error(mensaje);
@@ -22,31 +16,6 @@ function normalizarSolicitud(solicitud) {
         ...solicitud,
         cancelada: Boolean(solicitud.cancelada)
     };
-}
-
-// Validar cantidad recolectada en kg al finalizar una solicitud.
-function validarCantidadRecolectada(cantidad) {
-    if (cantidad === undefined || cantidad === null || cantidad === '') {
-        throw crearError(400, 'La cantidad recolectada en kg es obligatoria al finalizar');
-    }
-
-    const texto = String(cantidad).trim();
-    if (!/^\d+(\.\d{1,2})?$/.test(texto)) {
-        throw crearError(
-            400,
-            'La cantidad recolectada debe ser un número mayor a 0 con máximo 2 decimales'
-        );
-    }
-
-    const numero = Number(texto);
-    if (!Number.isFinite(numero) || numero <= 0 || numero > 99999999.99) {
-        throw crearError(
-            400,
-            'La cantidad recolectada debe ser mayor a 0 y no superar 99999999.99 kg'
-        );
-    }
-
-    return Number(numero.toFixed(2));
 }
 
 // Obtener una solicitud por ID usando una conexión existente.
@@ -340,8 +309,8 @@ async function cancelar(id, usuarioId) {
     }
 }
 
-// Avanzar el estado de una solicitud de forma secuencial y registrar el historial.
-async function cambiarEstado(id, nuevoEstado, cantidadRecolectada, usuarioId) {
+// Cambiar el estado de una solicitud y registrar el movimiento en el historial.
+async function actualizarEstado(id, estadoNuevo, cantidadRecolectada, usuarioId) {
     const conexion = await pool.getConnection();
 
     try {
@@ -353,33 +322,95 @@ async function cambiarEstado(id, nuevoEstado, cantidadRecolectada, usuarioId) {
             throw crearError(404, 'Solicitud no encontrada');
         }
 
-        if (solicitudActual.cancelada) {
-            throw crearError(409, 'No se puede cambiar el estado de una solicitud cancelada');
+        const estadosValidos = [
+            'solicitada',
+            'aceptada',
+            'en_recoleccion',
+            'finalizada'
+        ];
+
+        if (!estadosValidos.includes(estadoNuevo)) {
+            throw crearError(400, 'El estado proporcionado no es válido');
         }
 
-        const estadoEsperado = TRANSICIONES_VALIDAS[solicitudActual.estado];
-        if (!estadoEsperado || estadoEsperado !== nuevoEstado) {
+        if (solicitudActual.cancelada || solicitudActual.estado === 'finalizada') {
             throw crearError(
                 409,
-                `Transición de estado no válida de "${solicitudActual.estado}" a "${nuevoEstado}"`
+                'La transición de estado no está permitida'
             );
         }
 
-        if (nuevoEstado === 'finalizada') {
-            const pesoFinal = validarCantidadRecolectada(cantidadRecolectada);
+        const transiciones = {
+            solicitada: 'aceptada',
+            aceptada: 'en_recoleccion',
+            en_recoleccion: 'finalizada'
+        };
+
+        if (
+            estadoNuevo === 'finalizada' &&
+            solicitudActual.estado !== 'en_recoleccion'
+        ) {
+            throw crearError(
+                409,
+                'Solo pueden finalizarse solicitudes en recolección'
+            );
+        }
+
+        if (transiciones[solicitudActual.estado] !== estadoNuevo) {
+            throw crearError(
+                409,
+                'La transición de estado no está permitida'
+            );
+        }
+
+        if (estadoNuevo === 'finalizada') {
+            if (
+                cantidadRecolectada === undefined ||
+                cantidadRecolectada === null ||
+                cantidadRecolectada === ''
+            ) {
+                throw crearError(
+                    400,
+                    'La cantidad recolectada debe ser mayor que cero'
+                );
+            }
+
+            const cantidadTexto = String(cantidadRecolectada);
+
+            if (!/^\d+(\.\d{1,2})?$/.test(cantidadTexto)) {
+                throw crearError(
+                    400,
+                    'La cantidad recolectada debe tener máximo dos decimales'
+                );
+            }
+
+            const cantidad = Number(cantidadRecolectada);
+
+            if (!Number.isFinite(cantidad) || cantidad <= 0) {
+                throw crearError(
+                    400,
+                    'La cantidad recolectada debe ser mayor que cero'
+                );
+            }
+
+            if (cantidad > 99999999.99) {
+                throw crearError(
+                    400,
+                    'La cantidad recolectada no puede superar 99999999.99'
+                );
+            }
             await conexion.execute(
                 `UPDATE solicitudes
-                 SET estado = ?,
-                     cantidad_recolectada = ?
+                 SET estado = ?, cantidad_recolectada = ?
                  WHERE id = ?`,
-                [nuevoEstado, pesoFinal, id]
+                [estadoNuevo, cantidad, id]
             );
         } else {
             await conexion.execute(
                 `UPDATE solicitudes
                  SET estado = ?
                  WHERE id = ?`,
-                [nuevoEstado, id]
+                [estadoNuevo, id]
             );
         }
 
@@ -389,7 +420,7 @@ async function cambiarEstado(id, nuevoEstado, cantidadRecolectada, usuarioId) {
             usuarioId,
             'cambio_estado',
             solicitudActual.estado,
-            nuevoEstado
+            estadoNuevo
         );
 
         const solicitudActualizada = await buscarPorId(conexion, id);
@@ -397,6 +428,7 @@ async function cambiarEstado(id, nuevoEstado, cantidadRecolectada, usuarioId) {
         await conexion.commit();
 
         return solicitudActualizada;
+
     } catch (error) {
         try {
             await conexion.rollback();
@@ -416,5 +448,5 @@ module.exports = {
     crear,
     actualizar,
     cancelar,
-    cambiarEstado
+    actualizarEstado
 };

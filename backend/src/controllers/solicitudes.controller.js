@@ -138,7 +138,7 @@ async function obtenerHistorial(req, res, next) {
             solicitud.usuario_id !== req.usuario.id
         ) {
             return res.status(403).json({
-                error: 'No tienes permisos para consultar esta solicitud'
+                error: 'No tienes permisos para consultar este historial'
             });
         }
 
@@ -215,40 +215,43 @@ async function cancelar(req, res, next) {
     }
 }
 
-// Cambiar el estado de una solicitud (flujo de operador).
-async function cambiarEstado(req, res, next) {
+// Cambiar el estado de una solicitud.
+async function actualizarEstado(req, res, next) {
     try {
-        const respuestaId = validarId(req, res);
-        if (respuestaId) return respuestaId;
+        const errores = validationResult(req);
 
-        const respuestaValidacion = validarPeticion(
-            req,
-            res,
-            'Los datos para cambiar el estado no son válidos'
-        );
-        if (respuestaValidacion) return respuestaValidacion;
+        if (!errores.isEmpty()) {
+            return res.status(400).json({
+                error: errores.array()[0].msg
+            });
+        }
 
         const { estado, cantidad_recolectada } = req.body;
 
-        const solicitud = await solicitudesService.cambiarEstado(
+        const solicitud = await solicitudesService.actualizarEstado(
             Number(req.params.id),
             estado,
             cantidad_recolectada,
             req.usuario.id
         );
 
+        const mensaje = estado === 'finalizada'
+            ? 'Recolección finalizada correctamente'
+            : 'Estado actualizado correctamente';
+
         return res.status(200).json({
-            mensaje: 'Estado de la solicitud actualizado correctamente',
-            solicitud
+            mensaje,
+            solicitud: {
+                id: solicitud.id,
+                estado: solicitud.estado,
+                cancelada: Boolean(solicitud.cancelada),
+                cantidad_recolectada: solicitud.cantidad_recolectada === null
+                    ? null
+                    : Number(solicitud.cantidad_recolectada)
+            }
         });
 
     } catch (error) {
-        if (error.status) {
-            return res.status(error.status).json({
-                error: error.message
-            });
-        }
-
         next(error);
     }
 }
@@ -260,5 +263,5 @@ module.exports = {
     obtenerHistorial,
     actualizar,
     cancelar,
-    cambiarEstado
+    actualizarEstado
 };

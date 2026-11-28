@@ -1,3 +1,4 @@
+import '../models/categoria.dart';
 import '../models/enums.dart';
 import '../models/historial.dart';
 import '../models/solicitud.dart';
@@ -5,6 +6,17 @@ import 'api_service.dart';
 
 class OperadorService {
   final ApiService _apiService = ApiService();
+
+  Future<List<Categoria>> listarCategorias() async {
+    final respuesta = await _apiService.get('/categorias');
+    if (respuesta is! List) {
+      throw ApiException('La respuesta de categorías no es válida.');
+    }
+
+    return respuesta
+        .map((e) => Categoria.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
+  }
 
   Future<List<Solicitud>> listarSolicitudesOperador({
     String? busqueda,

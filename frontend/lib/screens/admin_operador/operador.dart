@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../../models/categoria.dart';
 import '../../models/enums.dart';
 import '../../models/historial.dart';
 import '../../models/solicitud.dart';
@@ -20,13 +21,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   final OperadorService _operadorService = OperadorService();
   final TextEditingController _busquedaCtrl = TextEditingController();
 
-  final Map<int, String> _categorias = const {
-    1: 'PET y Plásticos',
-    2: 'Cartón y Papel',
-    3: 'Aluminio y Metales',
-    4: 'Vidrio',
-  };
-
+  List<Categoria> _categorias = [];
   List<Solicitud> _solicitudes = [];
   List<Historial> _historialSeleccionado = [];
   Solicitud? _solicitudSeleccionada;
@@ -34,9 +29,12 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   EstadoSolicitud? _filtroEstado;
   int? _filtroCategoria;
   bool _cargando = false;
+  bool _cargandoCategorias = false;
   bool _cargandoHistorial = false;
   bool _procesandoAccion = false;
   String? _errorMensaje;
+  String? _errorHistorial;
+  int _peticionHistorialSeq = 0;
 
   bool get _esOperador => widget.usuarioActual?.rol == RolUsuario.operador;
 
@@ -44,6 +42,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   void initState() {
     super.initState();
     if (_esOperador) {
+      _cargarCategorias();
       _cargarSolicitudes();
     }
   }
@@ -52,6 +51,45 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   void dispose() {
     _busquedaCtrl.dispose();
     super.dispose();
+  }
+
+  Future<void> _cargarCategorias() async {
+    setState(() => _cargandoCategorias = true);
+    try {
+      final cats = await _operadorService.listarCategorias();
+      if (!mounted) return;
+      final categoriaFiltroValida =
+          _filtroCategoria == null || cats.any((c) => c.id == _filtroCategoria);
+      setState(() {
+        _categorias = cats;
+        if (!categoriaFiltroValida) {
+          _filtroCategoria = null;
+        }
+      });
+    } on ApiException catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error al cargar categorías: ${e.message}')),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Error al cargar categorías: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _cargandoCategorias = false);
+      }
+    }
+  }
+
+  String _nombreCategoria(int categoriaId) {
+    for (final cat in _categorias) {
+      if (cat.id == categoriaId) {
+        return cat.nombre;
+      }
+    }
+    return 'Categoría #$categoriaId';
   }
 
   Future<void> _cargarSolicitudes() async {
@@ -81,6 +119,11 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       setState(() {
         _solicitudes = lista;
         _solicitudSeleccionada = seleccionadaActualizada;
+        if (seleccionadaActualizada == null) {
+          _historialSeleccionado = [];
+          _errorHistorial = null;
+          _cargandoHistorial = false;
+        }
       });
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -96,22 +139,37 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   }
 
   Future<void> _seleccionarSolicitud(Solicitud solicitud) async {
+    final int seq = ++_peticionHistorialSeq;
+
     setState(() {
       _solicitudSeleccionada = solicitud;
       _cargandoHistorial = true;
+      _errorHistorial = null;
       _historialSeleccionado = [];
     });
 
     try {
       final items =
           await _operadorService.obtenerHistorialSolicitud(solicitud.id);
-      if (!mounted) return;
-      setState(() => _historialSeleccionado = items);
-    } catch (_) {
-      if (!mounted) return;
-      setState(() => _historialSeleccionado = []);
+      if (!mounted || seq != _peticionHistorialSeq) return;
+      setState(() {
+        _historialSeleccionado = items;
+        _errorHistorial = null;
+      });
+    } on ApiException catch (e) {
+      if (!mounted || seq != _peticionHistorialSeq) return;
+      setState(() {
+        _historialSeleccionado = [];
+        _errorHistorial = e.message;
+      });
+    } catch (e) {
+      if (!mounted || seq != _peticionHistorialSeq) return;
+      setState(() {
+        _historialSeleccionado = [];
+        _errorHistorial = e.toString();
+      });
     } finally {
-      if (mounted) {
+      if (mounted && seq == _peticionHistorialSeq) {
         setState(() => _cargandoHistorial = false);
       }
     }
@@ -258,9 +316,12 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
         ),
       );
 
+      final estabaSeleccionada = _solicitudSeleccionada?.id == solicitud.id;
       await _cargarSolicitudes();
-      if (_solicitudSeleccionada?.id == solicitud.id) {
-        await _seleccionarSolicitud(solicitud);
+
+      if (!mounted) return;
+      if (estabaSeleccionada && _solicitudSeleccionada != null) {
+        await _seleccionarSolicitud(_solicitudSeleccionada!);
       }
     } on ApiException catch (e) {
       if (!mounted) return;
@@ -297,13 +358,24 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       );
     }
 
+    final int? valorFiltroCategoria =
+        _filtroCategoria == null ||
+                _categorias.any((c) => c.id == _filtroCategoria)
+            ? _filtroCategoria
+            : null;
+
     return Scaffold(
       appBar: AppBar(
         title: const Text('Administración y Seguimiento'),
         actions: [
           IconButton(
             tooltip: 'Actualizar',
-            onPressed: _cargando ? null : _cargarSolicitudes,
+            onPressed: _cargando
+                ? null
+                : () async {
+                    await _cargarCategorias();
+                    await _cargarSolicitudes();
+                  },
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -357,17 +429,31 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<int?>(
-                    value: _filtroCategoria,
-                    decoration: const InputDecoration(labelText: 'Categoría'),
+                    value: valorFiltroCategoria,
+                    decoration: InputDecoration(
+                      labelText: 'Categoría',
+                      suffixIcon: _cargandoCategorias
+                          ? const Padding(
+                              padding: EdgeInsets.all(12),
+                              child: SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              ),
+                            )
+                          : null,
+                    ),
                     items: [
                       const DropdownMenuItem<int?>(
                         value: null,
                         child: Text('Todas'),
                       ),
-                      ..._categorias.entries.map(
-                        (entry) => DropdownMenuItem<int?>(
-                          value: entry.key,
-                          child: Text(entry.value),
+                      ..._categorias.map(
+                        (cat) => DropdownMenuItem<int?>(
+                          value: cat.id,
+                          child: Text(cat.nombre),
                         ),
                       ),
                     ],
@@ -402,9 +488,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                           itemBuilder: (context, index) {
                             final s = _solicitudes[index];
                             final siguiente = _siguienteEstado(s);
-                            final categoriaNombre =
-                                _categorias[s.categoriaId] ??
-                                    'Categoría #${s.categoriaId}';
+                            final categoriaNombre = _nombreCategoria(s.categoriaId);
 
                             return Card(
                               child: ListTile(
@@ -451,23 +535,48 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 height: 140,
                 child: _cargandoHistorial
                     ? const Center(child: CircularProgressIndicator())
-                    : _historialSeleccionado.isEmpty
-                        ? const Center(
-                            child: Text('Sin registros en el historial.'),
-                          )
-                        : ListView.builder(
-                            itemCount: _historialSeleccionado.length,
-                            itemBuilder: (context, idx) {
-                              final h = _historialSeleccionado[idx];
-                              return ListTile(
-                                dense: true,
-                                title: Text(_etiquetaAccionHistorial(h.accion)),
-                                subtitle: Text(
-                                  '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'} → ${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                    : _errorHistorial != null
+                        ? Center(
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Text(
+                                  _errorHistorial!,
+                                  textAlign: TextAlign.center,
+                                  style: TextStyle(
+                                    color: Theme.of(context).colorScheme.error,
+                                  ),
                                 ),
-                              );
-                            },
-                          ),
+                                const SizedBox(height: 6),
+                                TextButton.icon(
+                                  onPressed: () => _seleccionarSolicitud(
+                                    _solicitudSeleccionada!,
+                                  ),
+                                  icon: const Icon(Icons.refresh, size: 16),
+                                  label: const Text('Reintentar'),
+                                ),
+                              ],
+                            ),
+                          )
+                        : _historialSeleccionado.isEmpty
+                            ? const Center(
+                                child: Text('Sin registros en el historial.'),
+                              )
+                            : ListView.builder(
+                                itemCount: _historialSeleccionado.length,
+                                itemBuilder: (context, idx) {
+                                  final h = _historialSeleccionado[idx];
+                                  return ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      _etiquetaAccionHistorial(h.accion),
+                                    ),
+                                    subtitle: Text(
+                                      '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'} → ${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                                    ),
+                                  );
+                                },
+                              ),
               ),
             ],
           ],

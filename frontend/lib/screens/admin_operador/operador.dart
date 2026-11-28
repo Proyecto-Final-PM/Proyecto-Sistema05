@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
+import 'package:provider/provider.dart';
 
 import '../../models/categoria.dart';
 import '../../models/enums.dart';
 import '../../models/historial.dart';
 import '../../models/solicitud.dart';
 import '../../models/usuario.dart';
+import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/operador.dart';
 
@@ -20,6 +22,7 @@ class AdminOperadorScreen extends StatefulWidget {
 class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   final OperadorService _operadorService = OperadorService();
   final TextEditingController _busquedaCtrl = TextEditingController();
+  final ValueNotifier<bool> _tieneBusquedaNotifier = ValueNotifier<bool>(false);
 
   List<Categoria> _categorias = [];
   List<Solicitud> _solicitudes = [];
@@ -32,34 +35,56 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   bool _cargandoCategorias = false;
   bool _cargandoHistorial = false;
   bool _procesandoAccion = false;
+  bool _cargaInicialDisparada = false;
   String? _errorMensaje;
   String? _errorHistorial;
+  int _peticionSolicitudesSeq = 0;
   int _peticionHistorialSeq = 0;
-
-  bool get _esOperador => widget.usuarioActual?.rol == RolUsuario.operador;
 
   @override
   void initState() {
     super.initState();
-    if (_esOperador) {
-      _cargarCategorias();
-      _cargarSolicitudes();
+    _busquedaCtrl.addListener(_onBusquedaChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final rolInicial =
+          context.read<AuthProvider>().usuario?.rol ?? widget.usuarioActual?.rol;
+      if (rolInicial == RolUsuario.operador) {
+        _iniciarCargaOperador();
+      }
+    });
+  }
+
+  void _onBusquedaChanged() {
+    final tieneTexto = _busquedaCtrl.text.isNotEmpty;
+    if (_tieneBusquedaNotifier.value != tieneTexto) {
+      _tieneBusquedaNotifier.value = tieneTexto;
     }
+  }
+
+  void _iniciarCargaOperador() {
+    if (_cargaInicialDisparada) return;
+    _cargaInicialDisparada = true;
+    _cargarCategorias();
+    _cargarSolicitudes();
   }
 
   @override
   void dispose() {
+    _busquedaCtrl.removeListener(_onBusquedaChanged);
     _busquedaCtrl.dispose();
+    _tieneBusquedaNotifier.dispose();
     super.dispose();
   }
 
   Future<void> _cargarCategorias() async {
+    if (!mounted) return;
     setState(() => _cargandoCategorias = true);
     try {
       final cats = await _operadorService.listarCategorias();
       if (!mounted) return;
-      final categoriaFiltroValida =
-          _filtroCategoria == null || cats.any((c) => c.id == _filtroCategoria);
+      final categoriaFiltroValida = _filtroCategoria == null ||
+          cats.any((c) => c.id == _filtroCategoria);
       setState(() {
         _categorias = cats;
         if (!categoriaFiltroValida) {
@@ -68,19 +93,21 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       });
     } on ApiException catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error al cargar categorías: ${e.message}')),
-      );
+      _mostrarSnack('Error al cargar categorías: ${e.message}');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Error al cargar categorías: $e')),
-      );
+      _mostrarSnack('Error al cargar categorías: $e');
     } finally {
       if (mounted) {
         setState(() => _cargandoCategorias = false);
       }
     }
+  }
+
+  void _mostrarSnack(String mensaje) {
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    messenger?.showSnackBar(SnackBar(content: Text(mensaje)));
   }
 
   String _nombreCategoria(int categoriaId) {
@@ -92,7 +119,50 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     return 'Categoría #$categoriaId';
   }
 
+  Solicitud _copiarSolicitudConEstado(
+    Solicitud original,
+    EstadoSolicitud nuevoEstado, {
+    double? cantidadRecolectada,
+  }) {
+    final jsonActualizado = Map<String, dynamic>.from(original.toJson());
+    jsonActualizado['estado'] = nuevoEstado.toJson();
+    if (cantidadRecolectada != null) {
+      jsonActualizado['cantidad_recolectada'] = cantidadRecolectada;
+    }
+    return Solicitud.fromJson(jsonActualizado);
+  }
+
+  void _aplicarEstadoLocal(
+    int solicitudId,
+    EstadoSolicitud nuevoEstado, {
+    double? cantidadRecolectada,
+  }) {
+    Solicitud? actualizada;
+    _solicitudes = _solicitudes.map((item) {
+      if (item.id != solicitudId) return item;
+      final modificada = _copiarSolicitudConEstado(
+        item,
+        nuevoEstado,
+        cantidadRecolectada: cantidadRecolectada,
+      );
+      actualizada = modificada;
+      return modificada;
+    }).toList();
+
+    if (_solicitudSeleccionada?.id == solicitudId) {
+      _solicitudSeleccionada = actualizada ??
+          _copiarSolicitudConEstado(
+            _solicitudSeleccionada!,
+            nuevoEstado,
+            cantidadRecolectada: cantidadRecolectada,
+          );
+    }
+  }
+
   Future<void> _cargarSolicitudes() async {
+    final int seq = ++_peticionSolicitudesSeq;
+
+    if (!mounted) return;
     setState(() {
       _cargando = true;
       _errorMensaje = null;
@@ -104,7 +174,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
         estado: _filtroEstado,
         categoriaId: _filtroCategoria,
       );
-      if (!mounted) return;
+      if (!mounted || seq != _peticionSolicitudesSeq) return;
 
       Solicitud? seleccionadaActualizada;
       if (_solicitudSeleccionada != null) {
@@ -126,13 +196,13 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
         }
       });
     } on ApiException catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _peticionSolicitudesSeq) return;
       setState(() => _errorMensaje = e.message);
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || seq != _peticionSolicitudesSeq) return;
       setState(() => _errorMensaje = e.toString());
     } finally {
-      if (mounted) {
+      if (mounted && seq == _peticionSolicitudesSeq) {
         setState(() => _cargando = false);
       }
     }
@@ -141,6 +211,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   Future<void> _seleccionarSolicitud(Solicitud solicitud) async {
     final int seq = ++_peticionHistorialSeq;
 
+    if (!mounted) return;
     setState(() {
       _solicitudSeleccionada = solicitud;
       _cargandoHistorial = true;
@@ -238,7 +309,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       return 'Usa un número válido con máximo 2 decimales.';
     }
     final valor = double.tryParse(limpio);
-    if (valor == null || valor <= 0) {
+    if (valor == null || !valor.isFinite || valor <= 0) {
       return 'La cantidad debe ser mayor a 0.';
     }
     if (valor > 99999999.99) {
@@ -247,45 +318,15 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     return null;
   }
 
-  Future<double?> _mostrarDialogoFinalizar(Solicitud solicitud) async {
-    final ctrl = TextEditingController();
-    final formKey = GlobalKey<FormState>();
-
+  Future<double?> _mostrarDialogoFinalizar(Solicitud solicitud) {
     return showDialog<double>(
       context: context,
-      builder: (ctx) {
-        return AlertDialog(
-          title: Text('Finalizar solicitud #${solicitud.id}'),
-          content: Form(
-            key: formKey,
-            child: TextFormField(
-              controller: ctrl,
-              keyboardType:
-                  const TextInputType.numberWithOptions(decimal: true),
-              decoration: const InputDecoration(
-                labelText: 'Cantidad recolectada (kg)',
-                hintText: 'Ej. 12.50',
-              ),
-              validator: _validarCantidad,
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx),
-              child: const Text('Cancelar'),
-            ),
-            FilledButton(
-              onPressed: () {
-                if (formKey.currentState!.validate()) {
-                  final limpio = ctrl.text.trim().replaceAll(',', '.');
-                  Navigator.pop(ctx, double.parse(limpio));
-                }
-              },
-              child: const Text('Confirmar'),
-            ),
-          ],
-        );
-      },
+      barrierDismissible: false,
+      useRootNavigator: true,
+      builder: (_) => _DialogoCantidadRecolectada(
+        solicitudId: solicitud.id,
+        validador: _validarCantidad,
+      ),
     );
   }
 
@@ -299,7 +340,9 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       if (cantidadKg == null || !mounted) return;
     }
 
+    if (!mounted) return;
     setState(() => _procesandoAccion = true);
+
     try {
       await _operadorService.cambiarEstadoSolicitud(
         solicitudId: solicitud.id,
@@ -308,16 +351,25 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       );
       if (!mounted) return;
 
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text(
-            'Solicitud #${solicitud.id} actualizada a ${_etiquetaEstado(siguiente)}.',
-          ),
-        ),
+      final estabaSeleccionada = _solicitudSeleccionada?.id == solicitud.id;
+
+      setState(() {
+        _aplicarEstadoLocal(
+          solicitud.id,
+          siguiente,
+          cantidadRecolectada: cantidadKg,
+        );
+      });
+
+      _mostrarSnack(
+        'Solicitud #${solicitud.id} actualizada a ${_etiquetaEstado(siguiente)}.',
       );
 
-      final estabaSeleccionada = _solicitudSeleccionada?.id == solicitud.id;
-      await _cargarSolicitudes();
+      try {
+        await _cargarSolicitudes();
+      } catch (_) {
+        // Mantiene el estado actualizado en memoria aunque falle la recarga.
+      }
 
       if (!mounted) return;
       if (estabaSeleccionada && _solicitudSeleccionada != null) {
@@ -326,14 +378,10 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     } on ApiException catch (e) {
       if (!mounted) return;
       final prefix = e.statusCode != null ? 'Error ${e.statusCode}: ' : '';
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('$prefix${e.message}')),
-      );
+      _mostrarSnack('$prefix${e.message}');
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text(e.toString())),
-      );
+      _mostrarSnack(e.toString());
     } finally {
       if (mounted) {
         setState(() => _procesandoAccion = false);
@@ -343,7 +391,12 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
 
   @override
   Widget build(BuildContext context) {
-    if (!_esOperador) {
+    final rolProvider =
+        context.select<AuthProvider, RolUsuario?>((auth) => auth.usuario?.rol);
+    final rolActual = rolProvider ?? widget.usuarioActual?.rol;
+    final esOperador = rolActual == RolUsuario.operador;
+
+    if (!esOperador) {
       return Scaffold(
         appBar: AppBar(title: const Text('Administración de Operador')),
         body: const Center(
@@ -358,11 +411,18 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
       );
     }
 
-    final int? valorFiltroCategoria =
-        _filtroCategoria == null ||
-                _categorias.any((c) => c.id == _filtroCategoria)
-            ? _filtroCategoria
-            : null;
+    if (!_cargaInicialDisparada) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _iniciarCargaOperador();
+        }
+      });
+    }
+
+    final int? valorFiltroCategoria = _filtroCategoria == null ||
+            _categorias.any((c) => c.id == _filtroCategoria)
+        ? _filtroCategoria
+        : null;
 
     return Scaffold(
       appBar: AppBar(
@@ -384,28 +444,35 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            TextField(
-              controller: _busquedaCtrl,
-              decoration: InputDecoration(
-                labelText: 'Buscar por descripción o dirección',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _busquedaCtrl.text.isNotEmpty
-                    ? IconButton(
-                        icon: const Icon(Icons.clear),
-                        onPressed: () {
-                          _busquedaCtrl.clear();
-                          _cargarSolicitudes();
-                        },
-                      )
-                    : null,
-              ),
-              onSubmitted: (_) => _cargarSolicitudes(),
+            ValueListenableBuilder<bool>(
+              valueListenable: _tieneBusquedaNotifier,
+              builder: (context, tieneTexto, _) {
+                return TextField(
+                  controller: _busquedaCtrl,
+                  decoration: InputDecoration(
+                    labelText: 'Buscar por descripción o dirección',
+                    prefixIcon: const Icon(Icons.search),
+                    suffixIcon: tieneTexto
+                        ? IconButton(
+                            icon: const Icon(Icons.clear),
+                            onPressed: () {
+                              _busquedaCtrl.clear();
+                              _cargarSolicitudes();
+                            },
+                          )
+                        : null,
+                  ),
+                  onChanged: (_) => _cargarSolicitudes(),
+                  onSubmitted: (_) => _cargarSolicitudes(),
+                );
+              },
             ),
             const SizedBox(height: 12),
             Row(
               children: [
                 Expanded(
                   child: DropdownButtonFormField<EstadoSolicitud?>(
+                    key: const ValueKey('filtro_estado_operador'),
                     value: _filtroEstado,
                     decoration: const InputDecoration(labelText: 'Estado'),
                     items: [
@@ -429,6 +496,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<int?>(
+                    key: ValueKey('filtro_categoria_${_categorias.length}'),
                     value: valorFiltroCategoria,
                     decoration: InputDecoration(
                       labelText: 'Categoría',
@@ -482,15 +550,18 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                           child: Text('No hay solicitudes para mostrar.'),
                         )
                       : ListView.separated(
+                          key: const ValueKey('lista_solicitudes_operador'),
                           itemCount: _solicitudes.length,
-                          separatorBuilder: (_, __) =>
+                          separatorBuilder: (_, _) =>
                               const SizedBox(height: 8),
                           itemBuilder: (context, index) {
                             final s = _solicitudes[index];
                             final siguiente = _siguienteEstado(s);
-                            final categoriaNombre = _nombreCategoria(s.categoriaId);
+                            final categoriaNombre =
+                                _nombreCategoria(s.categoriaId);
 
                             return Card(
+                              key: ValueKey('solicitud_${s.id}'),
                               child: ListTile(
                                 title: Text(
                                   '#${s.id} · $categoriaNombre (${_etiquetaEstado(s.estado)})',
@@ -563,6 +634,9 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                                 child: Text('Sin registros en el historial.'),
                               )
                             : ListView.builder(
+                                key: ValueKey(
+                                  'historial_${_solicitudSeleccionada!.id}',
+                                ),
                                 itemCount: _historialSeleccionado.length,
                                 itemBuilder: (context, idx) {
                                   final h = _historialSeleccionado[idx];
@@ -582,6 +656,82 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _DialogoCantidadRecolectada extends StatefulWidget {
+  final int solicitudId;
+  final String? Function(String?) validador;
+
+  const _DialogoCantidadRecolectada({
+    required this.solicitudId,
+    required this.validador,
+  });
+
+  @override
+  State<_DialogoCantidadRecolectada> createState() =>
+      _DialogoCantidadRecolectadaState();
+}
+
+class _DialogoCantidadRecolectadaState
+    extends State<_DialogoCantidadRecolectada> {
+  final TextEditingController _ctrl = TextEditingController();
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+  bool _enviando = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  void _confirmar() {
+    if (_enviando) return;
+    final form = _formKey.currentState;
+    if (form != null && form.validate()) {
+      final limpio = _ctrl.text.trim().replaceAll(',', '.');
+      final parsed = double.tryParse(limpio);
+      if (parsed == null) return;
+      _enviando = true;
+      FocusScope.of(context).unfocus();
+      Navigator.of(context, rootNavigator: true).pop(parsed);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text('Finalizar solicitud #${widget.solicitudId}'),
+      content: Form(
+        key: _formKey,
+        child: TextFormField(
+          controller: _ctrl,
+          autofocus: true,
+          keyboardType: const TextInputType.numberWithOptions(decimal: true),
+          decoration: const InputDecoration(
+            labelText: 'Cantidad recolectada (kg)',
+            hintText: 'Ej. 12.50',
+          ),
+          validator: widget.validador,
+          onFieldSubmitted: (_) => _confirmar(),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            if (_enviando) return;
+            _enviando = true;
+            FocusScope.of(context).unfocus();
+            Navigator.of(context, rootNavigator: true).pop();
+          },
+          child: const Text('Cancelar'),
+        ),
+        FilledButton(
+          onPressed: _confirmar,
+          child: const Text('Confirmar'),
+        ),
+      ],
     );
   }
 }

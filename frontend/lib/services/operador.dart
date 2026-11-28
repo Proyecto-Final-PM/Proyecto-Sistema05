@@ -4,8 +4,19 @@ import '../models/historial.dart';
 import '../models/solicitud.dart';
 import 'api_service.dart';
 
+typedef CambioEstadoOperador = ({
+  int id,
+  EstadoSolicitud estado,
+  bool cancelada,
+  double? cantidadRecolectada,
+  String mensaje,
+});
+
 class OperadorService {
-  final ApiService _apiService = ApiService();
+  OperadorService({ApiService? apiService})
+    : _apiService = apiService ?? ApiService();
+
+  final ApiService _apiService;
 
   Future<List<Categoria>> listarCategorias() async {
     final respuesta = await _apiService.get('/categorias');
@@ -48,7 +59,15 @@ class OperadorService {
         .toList();
   }
 
-  Future<void> cambiarEstadoSolicitud({
+  Future<Solicitud> obtenerSolicitud(int solicitudId) async {
+    final respuesta = await _apiService.get('/solicitudes/$solicitudId');
+    if (respuesta is! Map || respuesta['id'] != solicitudId) {
+      throw ApiException('La respuesta de la solicitud no es válida.');
+    }
+    return Solicitud.fromJson(Map<String, dynamic>.from(respuesta));
+  }
+
+  Future<CambioEstadoOperador> cambiarEstadoSolicitud({
     required int solicitudId,
     required EstadoSolicitud nuevoEstado,
     double? cantidadRecolectada,
@@ -58,12 +77,36 @@ class OperadorService {
       body['cantidad_recolectada'] = cantidadRecolectada;
     }
 
-    await _apiService.patch('/solicitudes/$solicitudId/estado', data: body);
+    final respuesta = await _apiService.patch(
+      '/solicitudes/$solicitudId/estado',
+      data: body,
+    );
+    final datos = respuesta is Map ? respuesta['solicitud'] : null;
+    final estado = datos is Map ? datos['estado'] : null;
+    final cantidad = datos is Map ? datos['cantidad_recolectada'] : null;
+    if (datos is! Map ||
+        datos['id'] != solicitudId ||
+        !EstadoSolicitud.values.any((valor) => valor.toJson() == estado) ||
+        datos['cancelada'] is! bool ||
+        !datos.containsKey('cantidad_recolectada') ||
+        (cantidad != null && cantidad is! num) ||
+        respuesta['mensaje'] is! String) {
+      throw ApiException('El servidor respondió al cambio sin datos válidos.');
+    }
+
+    return (
+      id: datos['id'] as int,
+      estado: EstadoSolicitud.fromJson(estado as String),
+      cancelada: datos['cancelada'] as bool,
+      cantidadRecolectada: (cantidad as num?)?.toDouble(),
+      mensaje: respuesta['mensaje'] as String,
+    );
   }
 
   Future<List<Historial>> obtenerHistorialSolicitud(int solicitudId) async {
-    final respuesta =
-        await _apiService.get('/solicitudes/$solicitudId/historial');
+    final respuesta = await _apiService.get(
+      '/solicitudes/$solicitudId/historial',
+    );
     if (respuesta is! List) {
       throw ApiException('La respuesta del historial no es válida.');
     }

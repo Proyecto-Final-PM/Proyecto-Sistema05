@@ -1,0 +1,416 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:frontend/core/app_routes.dart';
+import 'package:frontend/models/enums.dart';
+import 'package:frontend/models/usuario.dart';
+import 'package:frontend/providers/auth_provider.dart';
+import 'package:frontend/screens/admin_operador/operador.dart';
+import 'package:frontend/services/api_service.dart';
+import 'package:frontend/services/operador.dart';
+import 'package:provider/provider.dart';
+
+const operador = Usuario(
+  id: 3,
+  nombre: 'Operador',
+  correo: '',
+  rol: RolUsuario.operador,
+);
+const usuario = Usuario(
+  id: 4,
+  nombre: 'Usuario',
+  correo: '',
+  rol: RolUsuario.usuario,
+);
+
+Map<String, dynamic> fila({
+  int id = 8,
+  String estado = 'solicitada',
+  String descripcion = 'Papel de prueba',
+  bool cancelada = false,
+  num? cantidad,
+}) => {
+  'id': id,
+  'usuario_id': 4,
+  'categoria_id': 1,
+  'descripcion': descripcion,
+  'direccion': 'Calle de prueba',
+  'latitud': 21.0,
+  'longitud': -102.0,
+  'estado': estado,
+  'cancelada': cancelada,
+  'cantidad_recolectada': cantidad,
+};
+
+Map<String, dynamic> respuestaPatch(Map<String, dynamic> fila) => {
+  'mensaje': 'Cambio confirmado por el servidor',
+  'solicitud': {
+    for (final campo in ['id', 'estado', 'cancelada', 'cantidad_recolectada'])
+      campo: fila[campo],
+  },
+};
+
+class SesionDePrueba extends AuthProvider {
+  SesionDePrueba(this.usuario, {this.isInitializing = false});
+
+  @override
+  Usuario? usuario;
+  @override
+  bool isInitializing;
+
+  void terminarCarga(Usuario? cuenta) {
+    usuario = cuenta;
+    isInitializing = false;
+    notifyListeners();
+  }
+}
+
+class ApiDePrueba implements ApiService {
+  ApiDePrueba({Map<String, dynamic>? inicial}) : solicitud = inicial ?? fila();
+
+  Map<String, dynamic> solicitud;
+  Future<List<Map<String, dynamic>>> Function(Map<String, dynamic>)? listar;
+  Future<Map<String, dynamic>> Function()? obtener;
+  Future<Map<String, dynamic>> Function(Map<String, dynamic>)? cambiar;
+  final consultas = <Map<String, dynamic>>[];
+  final cambios = <Map<String, dynamic>>[];
+  int detalles = 0;
+  int historiales = 0;
+
+  @override
+  Future<dynamic> get(
+    String endpoint, {
+    Map<String, dynamic>? queryParameters,
+  }) async {
+    switch (endpoint) {
+      case '/categorias':
+        return [
+          {'id': 1, 'nombre': 'Papel'},
+          {'id': 2, 'nombre': 'Vidrio'},
+        ];
+      case '/solicitudes':
+        final parametros = queryParameters ?? <String, dynamic>{};
+        consultas.add(parametros);
+        return listar == null ? [solicitud] : await listar!(parametros);
+      case '/solicitudes/8':
+        detalles++;
+        return obtener == null ? solicitud : await obtener!();
+      case '/solicitudes/8/historial':
+        historiales++;
+        return [];
+      default:
+        throw StateError('GET inesperado $endpoint');
+    }
+  }
+
+  @override
+  Future<dynamic> patch(String endpoint, {dynamic data}) async {
+    expect(endpoint, '/solicitudes/8/estado');
+    final body = Map<String, dynamic>.from(data as Map);
+    cambios.add(body);
+    if (cambiar != null) return await cambiar!(body);
+    solicitud = {
+      ...solicitud,
+      'estado': body['estado'],
+      if (body.containsKey('cantidad_recolectada'))
+        'cantidad_recolectada': body['cantidad_recolectada'],
+    };
+    return respuestaPatch(solicitud);
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => super.noSuchMethod(invocation);
+}
+
+Future<void> abrirPanel(
+  WidgetTester tester,
+  ApiDePrueba api, {
+  SesionDePrueba? sesion,
+}) async {
+  await tester.pumpWidget(
+    ChangeNotifierProvider<AuthProvider>(
+      create: (_) => sesion ?? SesionDePrueba(operador),
+      child: MaterialApp(
+        home: AdminOperadorScreen(servicio: OperadorService(apiService: api)),
+      ),
+    ),
+  );
+  await tester.pumpAndSettle();
+}
+
+Future<void> pulsar(WidgetTester tester, String texto) async {
+  await tester.tap(find.text(texto));
+  await tester.pumpAndSettle();
+}
+
+void main() {
+  test('el servicio procesa todos los campos documentados del PATCH', () async {
+    final api = ApiDePrueba()
+      ..cambiar = (_) async => respuestaPatch(
+        fila(estado: 'finalizada', cancelada: true, cantidad: 12.5),
+      );
+    final resultado = await OperadorService(apiService: api)
+        .cambiarEstadoSolicitud(
+          solicitudId: 8,
+          nuevoEstado: EstadoSolicitud.finalizada,
+          cantidadRecolectada: 12,
+        );
+    expect(api.cambios.single, {
+      'estado': 'finalizada',
+      'cantidad_recolectada': 12,
+    });
+    expect(resultado.id, 8);
+    expect(resultado.estado, EstadoSolicitud.finalizada);
+    expect(resultado.cancelada, isTrue);
+    expect(resultado.cantidadRecolectada, 12.5);
+    expect(resultado.mensaje, 'Cambio confirmado por el servidor');
+  });
+
+  testWidgets('el operador cambia de estado y actualiza el historial abierto', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    await abrirPanel(tester, api);
+    await pulsar(tester, 'Papel de prueba');
+    expect(find.text('Sin registros en el historial.'), findsOneWidget);
+    await pulsar(tester, 'Aceptar');
+    expect(api.cambios.single, {'estado': 'aceptada'});
+    expect(api.consultas, hasLength(2));
+    expect(api.historiales, 2);
+    expect(find.text('Iniciar recolección'), findsOneWidget);
+    expect(
+      find.textContaining('Cambio confirmado por el servidor'),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('un 409 reconcilia el estado y descarta un listado regresivo', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    api.cambiar = (_) async =>
+        throw ApiException('Transición rechazada', statusCode: 409);
+    api.obtener = () async => fila(estado: 'aceptada');
+    await abrirPanel(tester, api);
+    await pulsar(tester, 'Aceptar');
+    expect(api.detalles, 1);
+    expect(
+      find.textContaining('Error 409: Transición rechazada'),
+      findsOneWidget,
+    );
+    expect(find.text('Aceptar'), findsNothing);
+    expect(find.text('Iniciar recolección'), findsOneWidget);
+  });
+
+  testWidgets('un 409 con GET fallido bloquea la acción y permite reintentar', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    api.cambiar = (_) async =>
+        throw ApiException('Transición rechazada', statusCode: 409);
+    api.obtener = () async => throw ApiException('Sin conexión');
+    await abrirPanel(tester, api);
+    await pulsar(tester, 'Aceptar');
+    expect(find.text('Aceptar'), findsNothing);
+    expect(find.text('Consultar estado'), findsOneWidget);
+    expect(api.detalles, 1);
+    api.obtener = () async => fila(estado: 'aceptada', cancelada: true);
+    await pulsar(tester, 'Consultar estado');
+    expect(api.detalles, 2);
+    expect(api.cambios, hasLength(1));
+    expect(find.text('Consultar estado'), findsNothing);
+    expect(find.text('Aceptar'), findsNothing);
+    expect(find.text('Iniciar recolección'), findsNothing);
+  });
+
+  testWidgets('un GET fallido conserva cantidad y estado confirmados', (
+    tester,
+  ) async {
+    final api = ApiDePrueba(inicial: fila(estado: 'en_recoleccion'))
+      ..cambiar = (_) async =>
+          respuestaPatch(fila(estado: 'finalizada', cantidad: 7.5));
+    await abrirPanel(tester, api);
+    api.listar = (_) async => throw ApiException('Servicio no disponible');
+    await pulsar(tester, 'Finalizar');
+    await tester.enterText(find.byType(TextFormField), '7');
+    await pulsar(tester, 'Confirmar');
+    expect(
+      find.textContaining('Cambio confirmado por el servidor'),
+      findsOneWidget,
+    );
+    expect(
+      find.textContaining('No se pudo actualizar el listado'),
+      findsOneWidget,
+    );
+    expect(find.text('Recolectado: 7.5 kg'), findsOneWidget);
+    expect(find.text('Finalizar'), findsNothing);
+  });
+
+  testWidgets('un GET exitoso pero anterior conserva el resultado del PATCH', (
+    tester,
+  ) async {
+    final api = ApiDePrueba()
+      ..cambiar = (_) async => respuestaPatch(fila(estado: 'aceptada'));
+    await abrirPanel(tester, api);
+    await pulsar(tester, 'Aceptar');
+    expect(find.text('Iniciar recolección'), findsOneWidget);
+    expect(find.text('Aceptar'), findsNothing);
+  });
+
+  testWidgets('respuestas fuera de orden respetan la búsqueda vigente', (
+    tester,
+  ) async {
+    final anterior = Completer<List<Map<String, dynamic>>>();
+    final actual = Completer<List<Map<String, dynamic>>>();
+    final api = ApiDePrueba();
+    await abrirPanel(tester, api);
+    api.listar = (parametros) =>
+        parametros['q'] == 'anterior' ? anterior.future : actual.future;
+    final busqueda = find.byType(TextField);
+    await tester.enterText(busqueda, 'anterior');
+    await tester.pump();
+    await tester.enterText(busqueda, 'actual');
+    await tester.pump();
+    actual.complete([fila(descripcion: 'Resultado actual')]);
+    await tester.pumpAndSettle();
+    anterior.completeError(ApiException('Error anterior'));
+    await tester.pumpAndSettle();
+    expect(find.text('Resultado actual'), findsOneWidget);
+    expect(find.textContaining('Error anterior'), findsNothing);
+  });
+
+  testWidgets('el filtro de estado aplica solo la respuesta correspondiente', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    await abrirPanel(tester, api);
+    api.listar = (_) async => [
+      fila(estado: 'aceptada', descripcion: 'Fila aceptada'),
+    ];
+    await pulsar(tester, 'Todos');
+    await pulsar(tester, 'Aceptada');
+    expect(api.consultas.last['estado'], 'aceptada');
+    expect(find.text('Fila aceptada'), findsOneWidget);
+    expect(find.text('Papel de prueba'), findsNothing);
+  });
+
+  testWidgets('un nuevo filtro fallido no muestra datos del anterior', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    await abrirPanel(tester, api);
+    api.listar = (_) async => throw ApiException('Consulta fallida');
+    await pulsar(tester, 'Todas');
+    await pulsar(tester, 'Vidrio');
+    expect(api.consultas.last['categoria_id'], 2);
+    expect(find.text('Papel de prueba'), findsNothing);
+    expect(find.textContaining('Consulta fallida'), findsOneWidget);
+    expect(find.text('No hay solicitudes para mostrar.'), findsNothing);
+    api.listar = (_) async => [];
+    await pulsar(tester, 'Reintentar listado');
+    expect(api.consultas.last['categoria_id'], 2);
+    expect(find.text('No hay solicitudes para mostrar.'), findsOneWidget);
+  });
+
+  testWidgets('una acción en espera no puede enviar un segundo PATCH', (
+    tester,
+  ) async {
+    final respuesta = Completer<Map<String, dynamic>>();
+    final api = ApiDePrueba()..cambiar = (_) => respuesta.future;
+    await abrirPanel(tester, api);
+    final aceptar = find.text('Aceptar');
+    await tester.tap(aceptar);
+    await tester.tap(aceptar);
+    await tester.pump();
+    expect(api.cambios, hasLength(1));
+    respuesta.complete(respuestaPatch(fila(estado: 'aceptada')));
+    await tester.pumpAndSettle();
+  });
+
+  testWidgets('carga la sesión y solo entonces consulta como operador', (
+    tester,
+  ) async {
+    final api = ApiDePrueba();
+    final sesion = SesionDePrueba(null, isInitializing: true);
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>.value(
+        value: sesion,
+        child: MaterialApp(
+          home: AdminOperadorScreen(servicio: OperadorService(apiService: api)),
+        ),
+      ),
+    );
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(api.consultas, isEmpty);
+    sesion.terminarCarga(operador);
+    await tester.pumpAndSettle();
+    expect(find.text('Papel de prueba'), findsOneWidget);
+    expect(api.consultas, hasLength(1));
+    sesion.terminarCarga(null);
+    await tester.pumpAndSettle();
+    expect(find.text('Papel de prueba'), findsNothing);
+    sesion.dispose();
+  });
+
+  for (final cuenta in [usuario, null]) {
+    testWidgets(
+      'restringe el panel para ${cuenta?.rol.name ?? 'sesión inexistente'}',
+      (tester) async {
+        final api = ApiDePrueba();
+        await abrirPanel(tester, api, sesion: SesionDePrueba(cuenta));
+        expect(api.consultas, isEmpty);
+        expect(find.text('Aceptar'), findsNothing);
+      },
+    );
+  }
+
+  testWidgets('la ruta ignora un operador recibido en argumentos', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      ChangeNotifierProvider<AuthProvider>(
+        create: (_) => SesionDePrueba(null),
+        child: MaterialApp(
+          routes: AppRoutes.routes,
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: TextButton(
+                onPressed: () => Navigator.pushNamed(
+                  context,
+                  AppRoutes.adminOperador,
+                  arguments: operador,
+                ),
+                child: const Text('Abrir panel'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await pulsar(tester, 'Abrir panel');
+    expect(find.text('Inicia sesión para acceder al panel.'), findsOneWidget);
+    expect(find.text('Aceptar'), findsNothing);
+  });
+
+  testWidgets(
+    'finalizar rechaza cantidad inválida y envía kilogramos válidos',
+    (tester) async {
+      final api = ApiDePrueba(inicial: fila(estado: 'en_recoleccion'));
+      await abrirPanel(tester, api);
+      await pulsar(tester, 'Finalizar');
+      for (final valor in ['', '0', '-1', '1.234']) {
+        await tester.enterText(find.byType(TextFormField), valor);
+        await pulsar(tester, 'Confirmar');
+        expect(api.cambios, isEmpty);
+      }
+      await tester.enterText(find.byType(TextFormField), '0,25');
+      await pulsar(tester, 'Confirmar');
+      expect(api.cambios.single, {
+        'estado': 'finalizada',
+        'cantidad_recolectada': 0.25,
+      });
+      expect(find.text('Recolectado: 0.25 kg'), findsOneWidget);
+    },
+  );
+}

@@ -23,9 +23,7 @@ class PrincipalScreen extends StatelessWidget {
     }
 
     return Scaffold(
-      appBar: AppBar(
-        title: const Text('Pantalla Principal'),
-      ),
+      appBar: AppBar(title: const Text('Pantalla Principal')),
       body: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 700),
@@ -37,11 +35,7 @@ class PrincipalScreen extends StatelessWidget {
               children: [
                 ...botones.map(
                   (item) => ElevatedButton(
-                    onPressed: () => Navigator.pushNamed(
-                      context,
-                      item.$2,
-                      arguments: usuario,
-                    ),
+                    onPressed: () => Navigator.pushNamed(context, item.$2),
                     child: Text(item.$1),
                   ),
                 ),

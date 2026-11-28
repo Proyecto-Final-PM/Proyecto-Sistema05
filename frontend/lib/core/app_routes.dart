@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import '../models/usuario.dart';
 import '../screens/admin_operador/operador.dart';
 import '../screens/administracion/administracion.dart';
 import '../screens/detalle/detalle.dart';
@@ -31,11 +30,7 @@ class AppRoutes {
       detalle: (context) => const DetalleScreen(),
       formulario: (context) => const FormularioScreen(),
       administracion: (context) => const AdministracionScreen(),
-      adminOperador: (context) {
-        final args = ModalRoute.of(context)?.settings.arguments;
-        final usuarioActual = args is Usuario ? args : null;
-        return AdminOperadorScreen(usuarioActual: usuarioActual);
-      },
+      adminOperador: (context) => const AdminOperadorScreen(),
       perfil: (context) => const PerfilScreen(),
     };
   }

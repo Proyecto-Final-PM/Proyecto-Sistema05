@@ -7,11 +7,18 @@ import '../../core/app_routes.dart';
 import '../../models/categoria.dart';
 import '../../models/solicitud.dart';
 import '../../providers/solicitud_provider.dart';
+import '../../widgets/boton_formulario.dart';
+import '../../widgets/campo_formulario.dart';
 
 class FormularioScreen extends StatefulWidget {
   final Solicitud? solicitudInicial;
+  final bool volverAlListado;
 
-  const FormularioScreen({super.key, this.solicitudInicial});
+  const FormularioScreen({
+    super.key,
+    this.solicitudInicial,
+    this.volverAlListado = false,
+  });
 
   @override
   State<FormularioScreen> createState() => _FormularioScreenState();
@@ -25,13 +32,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
   late final TextEditingController _latitudCtrl;
   late final TextEditingController _longitudCtrl;
 
-  final List<Categoria> _categoriasRespaldo = [
-    Categoria(id: 1, nombre: 'PET y Plásticos'),
-    Categoria(id: 2, nombre: 'Cartón y Papel'),
-    Categoria(id: 3, nombre: 'Aluminio y Metales'),
-    Categoria(id: 4, nombre: 'Vidrio'),
-  ];
-
   final List<String> _sugerenciasDescripcion = [
     'Botellas PET limpias y aplastadas en bolsa',
     'Cajas de cartón dobladas y secos de papel',
@@ -43,6 +43,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
   bool _hayErrorValidacion = false;
 
   bool get _esEdicion => widget.solicitudInicial != null;
+  bool get _regresarAlListado => _esEdicion || widget.volverAlListado;
 
   @override
   void initState() {
@@ -56,15 +57,28 @@ class _FormularioScreenState extends State<FormularioScreen> {
     _longitudCtrl = TextEditingController(
       text: inicial != null ? inicial.longitud.toString() : '',
     );
-    _categoriaSeleccionadaId =
-        inicial?.categoriaId ?? _categoriasRespaldo.first.id;
+    _categoriaSeleccionadaId = inicial?.categoriaId;
 
     _descripcionCtrl.addListener(_refrescarContador);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
-      context.read<SolicitudProvider>().cargarCategorias();
+      _cargarCategoriasIniciales();
     });
+  }
+
+  Future<void> _cargarCategoriasIniciales() async {
+    if (!mounted) return;
+    await context.read<SolicitudProvider>().cargarCategorias();
+  }
+
+  Categoria? _categoriaValida(SolicitudProvider provider) {
+    if (provider.cargandoCategorias || provider.errorCategorias != null) {
+      return null;
+    }
+    for (final categoria in provider.categorias) {
+      if (categoria.id == _categoriaSeleccionadaId) return categoria;
+    }
+    return null;
   }
 
   void _refrescarContador() {
@@ -81,19 +95,25 @@ class _FormularioScreenState extends State<FormularioScreen> {
     super.dispose();
   }
 
-  IconData _iconoPorCategoria(int? id) {
-    switch (id) {
-      case 1:
-        return Icons.water_drop_outlined;
-      case 2:
-        return Icons.inventory_2_outlined;
-      case 3:
-        return Icons.construction_outlined;
-      case 4:
-        return Icons.wine_bar_outlined;
-      default:
-        return Icons.recycling;
+  IconData _iconoPorNombreCategoria(String nombre) {
+    final normalizado = nombre.toLowerCase();
+    if (normalizado.contains('plástico') ||
+        normalizado.contains('plastico') ||
+        normalizado.contains('pet')) {
+      return Icons.water_drop_outlined;
     }
+    if (normalizado.contains('papel') ||
+        normalizado.contains('cartón') ||
+        normalizado.contains('carton')) {
+      return Icons.inventory_2_outlined;
+    }
+    if (normalizado.contains('metal') || normalizado.contains('aluminio')) {
+      return Icons.construction_outlined;
+    }
+    if (normalizado.contains('vidrio')) {
+      return Icons.wine_bar_outlined;
+    }
+    return Icons.recycling;
   }
 
   String? _validarRequerido(String? valor, String campo) {
@@ -111,6 +131,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
     if (numero == null) {
       return 'Valor inválido: escribe solo números (ej. 21.8818)';
     }
+    if (!numero.isFinite) {
+      return 'Valor inválido: la latitud debe ser un número finito';
+    }
     if (numero < -90 || numero > 90) {
       return 'Número fuera de rango: debe ir de -90 a 90';
     }
@@ -124,6 +147,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final numero = double.tryParse(valor.trim().replaceAll(',', '.'));
     if (numero == null) {
       return 'Valor inválido: escribe solo números (ej. -102.2916)';
+    }
+    if (!numero.isFinite) {
+      return 'Valor inválido: la longitud debe ser un número finito';
     }
     if (numero < -180 || numero > 180) {
       return 'Número fuera de rango: debe ir de -180 a 180';
@@ -139,30 +165,22 @@ class _FormularioScreenState extends State<FormularioScreen> {
     });
   }
 
-  void _limpiarFormulario(List<Categoria> categoriasDisponibles) {
-    final inicial = widget.solicitudInicial;
+  void _limpiarFormulario() {
     setState(() {
-      if (inicial != null) {
-        _descripcionCtrl.text = inicial.descripcion;
-        _direccionCtrl.text = inicial.direccion;
-        _latitudCtrl.text = inicial.latitud.toString();
-        _longitudCtrl.text = inicial.longitud.toString();
-        _categoriaSeleccionadaId = inicial.categoriaId;
-      } else {
-        _descripcionCtrl.clear();
-        _direccionCtrl.clear();
-        _latitudCtrl.clear();
-        _longitudCtrl.clear();
-        _categoriaSeleccionadaId = categoriasDisponibles.isNotEmpty
-            ? categoriasDisponibles.first.id
-            : _categoriasRespaldo.first.id;
-      }
+      _descripcionCtrl.clear();
+      _direccionCtrl.clear();
+      _latitudCtrl.clear();
+      _longitudCtrl.clear();
+      _categoriaSeleccionadaId = null;
       _hayErrorValidacion = false;
     });
     _formKey.currentState?.reset();
   }
 
   Future<void> _guardarSolicitud() async {
+    if (_enviando) return;
+    final provider = context.read<SolicitudProvider>();
+    final categoria = _categoriaValida(provider);
     final esValido = _formKey.currentState!.validate();
     setState(() => _hayErrorValidacion = !esValido);
 
@@ -191,37 +209,46 @@ class _FormularioScreenState extends State<FormularioScreen> {
       return;
     }
 
+    final latitud = double.tryParse(
+      _latitudCtrl.text.trim().replaceAll(',', '.'),
+    );
+    final longitud = double.tryParse(
+      _longitudCtrl.text.trim().replaceAll(',', '.'),
+    );
+
+    if (latitud == null ||
+        !latitud.isFinite ||
+        longitud == null ||
+        !longitud.isFinite ||
+        categoria == null) {
+      setState(() => _hayErrorValidacion = true);
+      return;
+    }
+
     setState(() => _enviando = true);
 
     try {
-      final provider = context.read<SolicitudProvider>();
-      final categoriaId = _categoriaSeleccionadaId!;
+      final categoriaId = categoria.id;
       final descripcion = _descripcionCtrl.text.trim();
       final direccion = _direccionCtrl.text.trim();
-      final latitud = double.parse(_latitudCtrl.text.trim().replaceAll(',', '.'));
-      final longitud = double.parse(
-        _longitudCtrl.text.trim().replaceAll(',', '.'),
-      );
 
-      final bool ok;
-      if (_esEdicion) {
-        ok = await provider.actualizarSolicitud(
-          id: widget.solicitudInicial!.id,
-          categoriaId: categoriaId,
-          descripcion: descripcion,
-          direccion: direccion,
-          latitud: latitud,
-          longitud: longitud,
-        );
-      } else {
-        ok = await provider.crearSolicitud(
-          categoriaId: categoriaId,
-          descripcion: descripcion,
-          direccion: direccion,
-          latitud: latitud,
-          longitud: longitud,
-        );
-      }
+      final ok = _esEdicion
+          ? await provider.actualizarSolicitud(
+              id: widget.solicitudInicial!.id,
+              categoriaId: categoriaId,
+              descripcion: descripcion,
+              direccion: direccion,
+              latitud: latitud,
+              longitud: longitud,
+            )
+          : await provider.crearSolicitud(
+              categoriaId: categoriaId,
+              descripcion: descripcion,
+              direccion: direccion,
+              latitud: latitud,
+              longitud: longitud,
+              refrescarListado: widget.volverAlListado,
+            );
 
       if (!mounted) return;
 
@@ -230,13 +257,15 @@ class _FormularioScreenState extends State<FormularioScreen> {
           SnackBar(
             behavior: SnackBarBehavior.floating,
             content: Text(
-              provider.errorSolicitudes ??
-                  (_esEdicion
-                      ? 'No se pudo actualizar la solicitud.'
-                      : 'No se pudo guardar la solicitud.'),
+              provider.errorSolicitudes ?? 'No se pudo guardar la solicitud.',
             ),
           ),
         );
+        return;
+      }
+
+      if (_regresarAlListado) {
+        Navigator.pop(context, true);
         return;
       }
 
@@ -247,13 +276,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
             children: [
               const Icon(Icons.check_circle_outline),
               const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  _esEdicion
-                      ? 'Solicitud actualizada correctamente.'
-                      : 'Solicitud registrada correctamente.',
-                ),
-              ),
+              Expanded(child: Text('Solicitud registrada correctamente.')),
             ],
           ),
         ),
@@ -266,12 +289,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
     }
   }
 
-  InputDecoration _estiloCampo({
+  InputDecoration _estiloDropdown({
     required BuildContext context,
     required String label,
     required IconData icono,
-    String? hint,
-    Widget? suffixIcon,
   }) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
@@ -287,16 +308,11 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
     return InputDecoration(
       labelText: label,
-      hintText: hint,
       filled: true,
       fillColor: rellenoColor,
       prefixIcon: Icon(icono, color: scheme.primary),
-      suffixIcon: suffixIcon,
       labelStyle: TextStyle(
         color: isDark ? const Color(0xFFC7D4CA) : scheme.onSurfaceVariant,
-      ),
-      hintStyle: TextStyle(
-        color: isDark ? const Color(0xFF8A9B8F) : scheme.onSurfaceVariant,
       ),
       errorStyle: TextStyle(
         color: alertaColor,
@@ -319,9 +335,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
         borderRadius: BorderRadius.circular(12),
         borderSide: BorderSide(color: alertaColor, width: 2),
       ),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-      ),
+      border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
     );
   }
 
@@ -343,12 +357,106 @@ class _FormularioScreenState extends State<FormularioScreen> {
             const SizedBox(width: 8),
             Text(
               titulo,
-              style: textTheme.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+              style: textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w700,
+              ),
             ),
           ],
         ),
-        if (accionDerecha != null) accionDerecha,
+        ?accionDerecha,
       ],
+    );
+  }
+
+  Widget _construirSelectorCategoria(
+    BuildContext context,
+    SolicitudProvider provider,
+    bool isDark,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+
+    if (provider.cargandoCategorias) {
+      return const Padding(
+        padding: EdgeInsets.symmetric(vertical: 12),
+        child: Row(
+          children: [
+            SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            ),
+            SizedBox(width: 10),
+            Text('Cargando categorías...'),
+          ],
+        ),
+      );
+    }
+
+    if (provider.errorCategorias != null || provider.categorias.isEmpty) {
+      return Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: isDark ? const Color(0xFF3A1818) : scheme.errorContainer,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Text(
+                provider.errorCategorias ?? 'No hay categorías disponibles.',
+                style: TextStyle(
+                  color: isDark ? const Color(0xFFFF7A7A) : scheme.error,
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            TextButton.icon(
+              onPressed: _cargarCategoriasIniciales,
+              icon: const Icon(Icons.refresh, size: 16),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final categorias = provider.categorias;
+    final seleccionada = _categoriaValida(provider);
+    final categoriaOriginal = widget.solicitudInicial?.categoriaId;
+    final faltaCategoriaOriginal =
+        seleccionada == null &&
+        categoriaOriginal != null &&
+        !categorias.any((categoria) => categoria.id == categoriaOriginal);
+
+    return DropdownButtonFormField<int>(
+      key: ValueKey(seleccionada?.id),
+      initialValue: seleccionada?.id,
+      isExpanded: true,
+      dropdownColor: isDark ? const Color(0xFF202923) : scheme.surface,
+      decoration:
+          _estiloDropdown(
+            context: context,
+            label: 'Categoría',
+            icono: seleccionada != null
+                ? _iconoPorNombreCategoria(seleccionada.nombre)
+                : Icons.recycling,
+          ).copyWith(
+            helperText: faltaCategoriaOriginal
+                ? 'La categoría original ya no está disponible. Selecciona otra.'
+                : null,
+            helperMaxLines: 3,
+          ),
+      items: categorias
+          .map(
+            (cat) =>
+                DropdownMenuItem<int>(value: cat.id, child: Text(cat.nombre)),
+          )
+          .toList(),
+      onChanged: _enviando
+          ? null
+          : (value) => setState(() => _categoriaSeleccionadaId = value),
+      validator: (value) =>
+          value == null ? 'Revisa este campo: selecciona una categoría' : null,
     );
   }
 
@@ -358,19 +466,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final scheme = theme.colorScheme;
     final textTheme = theme.textTheme;
     final isDark = theme.brightness == Brightness.dark;
-
-    final provider = context.watch<SolicitudProvider>();
-    final categoriasDisponibles = provider.categorias.isNotEmpty
-        ? provider.categorias
-        : _categoriasRespaldo;
-
-    final int? valorDropdown = categoriasDisponibles.any(
-      (c) => c.id == _categoriaSeleccionadaId,
-    )
-        ? _categoriaSeleccionadaId
-        : (categoriasDisponibles.isNotEmpty
-            ? categoriasDisponibles.first.id
-            : null);
+    final solicitudProvider = context.watch<SolicitudProvider>();
 
     final fondoPantalla = isDark
         ? const Color(0xFF0E1310)
@@ -392,7 +488,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
     final caracteresDesc = _descripcionCtrl.text.trim().length;
 
-    return Scaffold(
+    final pantalla = Scaffold(
       backgroundColor: fondoPantalla,
       appBar: AppBar(
         title: Text(
@@ -400,13 +496,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
         ),
         actions: [
           IconButton(
-            tooltip: _esEdicion ? 'Restaurar datos' : 'Limpiar campos',
-            onPressed: () => _limpiarFormulario(categoriasDisponibles),
-            icon: Icon(
-              _esEdicion
-                  ? Icons.restore_rounded
-                  : Icons.cleaning_services_outlined,
-            ),
+            tooltip: 'Limpiar campos',
+            onPressed: _enviando ? null : _limpiarFormulario,
+            icon: const Icon(Icons.cleaning_services_outlined),
           ),
         ],
       ),
@@ -502,52 +594,28 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             titulo: 'Material y detalle',
                           ),
                           const SizedBox(height: 12),
-                          DropdownButtonFormField<int>(
-                            key: ValueKey<int?>(valorDropdown),
-                            initialValue: valorDropdown,
-                            dropdownColor: isDark
-                                ? const Color(0xFF202923)
-                                : scheme.surface,
-                            decoration: _estiloCampo(
-                              context: context,
-                              label: 'Categoría',
-                              icono: _iconoPorCategoria(valorDropdown),
-                            ),
-                            items: categoriasDisponibles
-                                .map(
-                                  (cat) => DropdownMenuItem<int>(
-                                    value: cat.id,
-                                    child: Text(cat.nombre),
-                                  ),
-                                )
-                                .toList(),
-                            onChanged: (value) {
-                              setState(() => _categoriaSeleccionadaId = value);
-                            },
-                            validator: (value) => value == null
-                                ? 'Revisa este campo: selecciona una categoría'
-                                : null,
+                          _construirSelectorCategoria(
+                            context,
+                            solicitudProvider,
+                            isDark,
                           ),
                           const SizedBox(height: 14),
-                          TextFormField(
+                          CampoFormulario(
                             controller: _descripcionCtrl,
+                            label: 'Descripción',
+                            hint: 'Ej. Botellas de PET limpias en bolsas',
+                            icono: Icons.description_outlined,
                             maxLines: 3,
-                            decoration: _estiloCampo(
-                              context: context,
-                              label: 'Descripción',
-                              hint: 'Ej. Botellas de PET limpias en bolsas',
-                              icono: Icons.description_outlined,
-                              suffixIcon: _descripcionCtrl.text.isNotEmpty
-                                  ? IconButton(
-                                      tooltip: 'Borrar descripción',
-                                      icon: const Icon(Icons.close, size: 18),
-                                      onPressed: () {
-                                        _descripcionCtrl.clear();
-                                        setState(() {});
-                                      },
-                                    )
-                                  : null,
-                            ),
+                            suffixIcon: _descripcionCtrl.text.isNotEmpty
+                                ? IconButton(
+                                    tooltip: 'Borrar descripción',
+                                    icon: const Icon(Icons.close, size: 18),
+                                    onPressed: () {
+                                      _descripcionCtrl.clear();
+                                      setState(() {});
+                                    },
+                                  )
+                                : null,
                             validator: (v) =>
                                 _validarRequerido(v, 'la descripción'),
                           ),
@@ -606,14 +674,11 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             ),
                           ),
                           const SizedBox(height: 12),
-                          TextFormField(
+                          CampoFormulario(
                             controller: _direccionCtrl,
-                            decoration: _estiloCampo(
-                              context: context,
-                              label: 'Dirección',
-                              hint: 'Calle, número, colonia',
-                              icono: Icons.location_on_outlined,
-                            ),
+                            label: 'Dirección',
+                            hint: 'Calle, número, colonia',
+                            icono: Icons.location_on_outlined,
                             validator: (v) =>
                                 _validarRequerido(v, 'la dirección'),
                           ),
@@ -621,34 +686,28 @@ class _FormularioScreenState extends State<FormularioScreen> {
                           LayoutBuilder(
                             builder: (context, constraints) {
                               final esAncho = constraints.maxWidth >= 480;
-                              final latField = TextFormField(
+                              final latField = CampoFormulario(
                                 controller: _latitudCtrl,
+                                label: 'Latitud (-90 a 90)',
+                                hint: 'Ej. 21.8818',
+                                icono: Icons.my_location_outlined,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                       decimal: true,
                                       signed: true,
                                     ),
-                                decoration: _estiloCampo(
-                                  context: context,
-                                  label: 'Latitud (-90 a 90)',
-                                  hint: 'Ej. 21.8818',
-                                  icono: Icons.my_location_outlined,
-                                ),
                                 validator: _validarLatitud,
                               );
-                              final lngField = TextFormField(
+                              final lngField = CampoFormulario(
                                 controller: _longitudCtrl,
+                                label: 'Longitud (-180 a 180)',
+                                hint: 'Ej. -102.2916',
+                                icono: Icons.explore_outlined,
                                 keyboardType:
                                     const TextInputType.numberWithOptions(
                                       decimal: true,
                                       signed: true,
                                     ),
-                                decoration: _estiloCampo(
-                                  context: context,
-                                  label: 'Longitud (-180 a 180)',
-                                  hint: 'Ej. -102.2916',
-                                  icono: Icons.explore_outlined,
-                                ),
                                 validator: _validarLongitud,
                               );
 
@@ -739,40 +798,41 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
                           const SizedBox(height: 22),
 
-                          SizedBox(
-                            height: 48,
-                            child: FilledButton.icon(
-                              onPressed: _enviando ? null : _guardarSolicitud,
-                              icon: Icon(
-                                _enviando
-                                    ? Icons.hourglass_top
-                                    : (_esEdicion
-                                          ? Icons.save_outlined
-                                          : Icons.add_circle_outline),
-                              ),
-                              label: Text(
-                                _enviando
-                                    ? 'Guardando...'
-                                    : (_esEdicion
-                                          ? 'Guardar cambios'
-                                          : 'Crear solicitud'),
-                                style: const TextStyle(
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
+                          BotonPrimarioFormulario(
+                            texto: _enviando
+                                ? 'Guardando...'
+                                : (_esEdicion
+                                      ? 'Guardar cambios'
+                                      : 'Crear solicitud'),
+                            icono: _esEdicion
+                                ? Icons.save_outlined
+                                : Icons.add_circle_outline,
+                            cargando: _enviando,
+                            onPressed:
+                                _categoriaValida(solicitudProvider) == null
+                                ? null
+                                : _guardarSolicitud,
                           ),
                           const SizedBox(height: 10),
-                          SizedBox(
-                            height: 44,
-                            child: OutlinedButton.icon(
-                              onPressed: () => Navigator.pushNamed(
-                                context,
-                                AppRoutes.listado,
-                              ),
-                              icon: const Icon(Icons.list_alt),
-                              label: const Text('Ver Listado'),
-                            ),
+                          BotonSecundarioFormulario(
+                            texto: _regresarAlListado
+                                ? 'Cancelar'
+                                : 'Ver Listado',
+                            icono: _regresarAlListado
+                                ? Icons.close
+                                : Icons.list_alt,
+                            onPressed: _enviando
+                                ? null
+                                : () {
+                                    if (_regresarAlListado) {
+                                      Navigator.pop(context);
+                                    } else {
+                                      Navigator.pushNamed(
+                                        context,
+                                        AppRoutes.listado,
+                                      );
+                                    }
+                                  },
                           ),
                         ],
                       ),
@@ -785,5 +845,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
         ),
       ),
     );
+    return PopScope(canPop: !_enviando, child: pantalla);
   }
 }

@@ -10,7 +10,10 @@ import '../services/api_service.dart';
 import '../services/solicitud_service.dart';
 
 class SolicitudProvider extends ChangeNotifier {
-  final SolicitudService _solicitudService = SolicitudService();
+  SolicitudProvider({SolicitudService? solicitudService})
+    : _solicitudService = solicitudService ?? SolicitudService();
+
+  final SolicitudService _solicitudService;
 
   // Listado
   List<Solicitud> _solicitudes = [];
@@ -89,6 +92,10 @@ class SolicitudProvider extends ChangeNotifier {
           return error.message.isNotEmpty
               ? error.message
               : 'Datos inválidos (400). Revisa los campos.';
+        case 401:
+          return error.message.isNotEmpty
+              ? error.message
+              : 'Tu sesión no es válida (401). Vuelve a iniciar sesión.';
         case 403:
           return error.message.isNotEmpty
               ? error.message
@@ -136,6 +143,7 @@ class SolicitudProvider extends ChangeNotifier {
     required String direccion,
     required double latitud,
     required double longitud,
+    bool refrescarListado = true,
   }) async {
     _errorSolicitudes = null;
     notifyListeners();
@@ -148,7 +156,7 @@ class SolicitudProvider extends ChangeNotifier {
         latitud: latitud,
         longitud: longitud,
       );
-      await cargarSolicitudes();
+      if (refrescarListado) await cargarSolicitudes();
       return true;
     } catch (e) {
       _errorSolicitudes = _mensajeError(e);
@@ -226,6 +234,7 @@ class SolicitudProvider extends ChangeNotifier {
 
   // Cargar categorías.
   Future<void> cargarCategorias() async {
+    if (_cargandoCategorias) return;
     _cargandoCategorias = true;
     _errorCategorias = null;
     notifyListeners();
@@ -248,8 +257,7 @@ class SolicitudProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _solicitudSeleccionada =
-          await _solicitudService.obtenerSolicitud(id);
+      _solicitudSeleccionada = await _solicitudService.obtenerSolicitud(id);
     } catch (e) {
       _errorDetalle = _mensajeError(e);
     } finally {
@@ -266,8 +274,7 @@ class SolicitudProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _evidencias =
-          await _solicitudService.listarEvidencias(solicitudId);
+      _evidencias = await _solicitudService.listarEvidencias(solicitudId);
     } catch (e) {
       _errorEvidencias = _mensajeError(e);
     } finally {
@@ -284,8 +291,7 @@ class SolicitudProvider extends ChangeNotifier {
     notifyListeners();
 
     try {
-      _historial =
-          await _solicitudService.listarHistorial(solicitudId);
+      _historial = await _solicitudService.listarHistorial(solicitudId);
     } catch (e) {
       _errorHistorial = _mensajeError(e);
     } finally {

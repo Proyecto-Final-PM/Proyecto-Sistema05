@@ -5,22 +5,56 @@ import '../../models/categoria.dart';
 import '../../models/enums.dart';
 import '../../models/historial.dart';
 import '../../models/solicitud.dart';
-import '../../models/usuario.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/operador.dart';
 
-class AdminOperadorScreen extends StatefulWidget {
-  final Usuario? usuarioActual;
+class AdminOperadorScreen extends StatelessWidget {
+  const AdminOperadorScreen({super.key, this.servicio});
 
-  const AdminOperadorScreen({super.key, this.usuarioActual});
+  final OperadorService? servicio;
 
   @override
-  State<AdminOperadorScreen> createState() => _AdminOperadorScreenState();
+  Widget build(BuildContext context) {
+    final auth = context.watch<AuthProvider>();
+    final usuario = auth.usuario;
+    if (auth.isInitializing || usuario?.rol != RolUsuario.operador) {
+      return Scaffold(
+        appBar: AppBar(title: const Text('Administración de Operador')),
+        body: Center(
+          child: auth.isInitializing
+              ? const CircularProgressIndicator()
+              : Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Text(
+                    usuario == null ? 'Inicia sesión para acceder al panel.' : 'Esta sección está disponible únicamente para cuentas con rol de operador.',
+                    textAlign: TextAlign.center,
+                  ),
+                ),
+        ),
+      );
+    }
+    return _PanelOperador(key: ValueKey(usuario!.id), servicio: servicio);
+  }
 }
 
-class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
-  final OperadorService _operadorService = OperadorService();
+class _PanelOperador extends StatefulWidget {
+  const _PanelOperador({super.key, required this.servicio});
+
+  final OperadorService? servicio;
+
+  @override
+  State<_PanelOperador> createState() => _PanelOperadorState();
+}
+
+typedef _ConsultaSolicitudes = ({
+  String busqueda,
+  EstadoSolicitud? estado,
+  int? categoriaId,
+});
+
+class _PanelOperadorState extends State<_PanelOperador> {
+  late final _operadorService = widget.servicio ?? OperadorService();
   final TextEditingController _busquedaCtrl = TextEditingController();
   final ValueNotifier<bool> _tieneBusquedaNotifier = ValueNotifier<bool>(false);
 
@@ -35,7 +69,10 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   bool _cargandoCategorias = false;
   bool _cargandoHistorial = false;
   bool _procesandoAccion = false;
-  bool _cargaInicialDisparada = false;
+  final _confirmadas = <int, Solicitud>{};
+  final _pendientesDeConfirmar = <int>{};
+  final _consultandoEstado = <int>{};
+  _ConsultaSolicitudes? _consultaMostrada;
   String? _errorMensaje;
   String? _errorHistorial;
   int _peticionSolicitudesSeq = 0;
@@ -47,11 +84,8 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     _busquedaCtrl.addListener(_onBusquedaChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
-      final rolInicial =
-          context.read<AuthProvider>().usuario?.rol ?? widget.usuarioActual?.rol;
-      if (rolInicial == RolUsuario.operador) {
-        _iniciarCargaOperador();
-      }
+      _cargarCategorias();
+      _cargarSolicitudes();
     });
   }
 
@@ -60,13 +94,6 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     if (_tieneBusquedaNotifier.value != tieneTexto) {
       _tieneBusquedaNotifier.value = tieneTexto;
     }
-  }
-
-  void _iniciarCargaOperador() {
-    if (_cargaInicialDisparada) return;
-    _cargaInicialDisparada = true;
-    _cargarCategorias();
-    _cargarSolicitudes();
   }
 
   @override
@@ -78,13 +105,13 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
   }
 
   Future<void> _cargarCategorias() async {
-    if (!mounted) return;
+    if (!mounted || _cargandoCategorias) return;
     setState(() => _cargandoCategorias = true);
     try {
       final cats = await _operadorService.listarCategorias();
       if (!mounted) return;
-      final categoriaFiltroValida = _filtroCategoria == null ||
-          cats.any((c) => c.id == _filtroCategoria);
+      final categoriaFiltroValida =
+          _filtroCategoria == null || cats.any((c) => c.id == _filtroCategoria);
       setState(() {
         _categorias = cats;
         if (!categoriaFiltroValida) {
@@ -119,80 +146,87 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     return 'Categoría #$categoriaId';
   }
 
-  Solicitud _copiarSolicitudConEstado(
-    Solicitud original,
-    EstadoSolicitud nuevoEstado, {
-    double? cantidadRecolectada,
-  }) {
-    final jsonActualizado = Map<String, dynamic>.from(original.toJson());
-    jsonActualizado['estado'] = nuevoEstado.toJson();
-    if (cantidadRecolectada != null) {
-      jsonActualizado['cantidad_recolectada'] = cantidadRecolectada;
+  _ConsultaSolicitudes get _consultaActual => (
+    busqueda: _busquedaCtrl.text.trim(),
+    estado: _filtroEstado,
+    categoriaId: _filtroCategoria,
+  );
+
+  bool _coincideConFiltros(
+    Solicitud solicitud,
+    _ConsultaSolicitudes consulta,
+  ) =>
+      (consulta.estado == null || solicitud.estado == consulta.estado) &&
+      (consulta.categoriaId == null ||
+          solicitud.categoriaId == consulta.categoriaId);
+
+  Solicitud _conservarConfirmacion(Solicitud recibida) {
+    final confirmada = _confirmadas[recibida.id];
+    if (confirmada == null) return recibida;
+    // El contrato solo permite avanzar el estado y la cancelación es irreversible.
+    if (recibida.estado.index < confirmada.estado.index ||
+        (confirmada.cancelada && !recibida.cancelada) ||
+        (recibida.estado == confirmada.estado &&
+            recibida.cantidadRecolectada != confirmada.cantidadRecolectada)) {
+      return confirmada;
     }
-    return Solicitud.fromJson(jsonActualizado);
+    _confirmadas[recibida.id] = recibida;
+    return recibida;
   }
 
-  void _aplicarEstadoLocal(
-    int solicitudId,
-    EstadoSolicitud nuevoEstado, {
-    double? cantidadRecolectada,
-  }) {
-    Solicitud? actualizada;
-    _solicitudes = _solicitudes.map((item) {
-      if (item.id != solicitudId) return item;
-      final modificada = _copiarSolicitudConEstado(
-        item,
-        nuevoEstado,
-        cantidadRecolectada: cantidadRecolectada,
-      );
-      actualizada = modificada;
-      return modificada;
-    }).toList();
-
-    if (_solicitudSeleccionada?.id == solicitudId) {
-      _solicitudSeleccionada = actualizada ??
-          _copiarSolicitudConEstado(
-            _solicitudSeleccionada!,
-            nuevoEstado,
-            cantidadRecolectada: cantidadRecolectada,
-          );
+  void _aplicarSolicitudConfirmada(Solicitud actualizada) {
+    final confirmada = _conservarConfirmacion(actualizada);
+    _confirmadas[confirmada.id] = confirmada;
+    final consulta = _consultaMostrada;
+    _solicitudes = [
+      for (final item in _solicitudes)
+        if (item.id != confirmada.id)
+          item
+        else if (consulta != null && _coincideConFiltros(confirmada, consulta))
+          confirmada,
+    ];
+    if (_solicitudSeleccionada?.id == confirmada.id) {
+      _solicitudSeleccionada = confirmada;
     }
   }
 
   Future<void> _cargarSolicitudes() async {
-    final int seq = ++_peticionSolicitudesSeq;
-
     if (!mounted) return;
+    final seq = ++_peticionSolicitudesSeq;
+    final consulta = _consultaActual;
     setState(() {
       _cargando = true;
       _errorMensaje = null;
+      if (_consultaMostrada != consulta) {
+        _solicitudes = [];
+        _consultaMostrada = null;
+        _solicitudSeleccionada = null;
+        _historialSeleccionado = [];
+        _errorHistorial = null;
+        _cargandoHistorial = false;
+        _peticionHistorialSeq++;
+      }
     });
 
     try {
       final lista = await _operadorService.listarSolicitudesOperador(
-        busqueda: _busquedaCtrl.text,
-        estado: _filtroEstado,
-        categoriaId: _filtroCategoria,
+        busqueda: consulta.busqueda,
+        estado: consulta.estado,
+        categoriaId: consulta.categoriaId,
       );
       if (!mounted || seq != _peticionSolicitudesSeq) return;
 
-      Solicitud? seleccionadaActualizada;
-      if (_solicitudSeleccionada != null) {
-        for (final item in lista) {
-          if (item.id == _solicitudSeleccionada!.id) {
-            seleccionadaActualizada = item;
+      setState(() {
+        _solicitudes = lista
+            .map(_conservarConfirmacion)
+            .where((item) => _coincideConFiltros(item, consulta))
+            .toList();
+        _consultaMostrada = consulta;
+        for (final item in _solicitudes) {
+          if (item.id == _solicitudSeleccionada?.id) {
+            _solicitudSeleccionada = item;
             break;
           }
-        }
-      }
-
-      setState(() {
-        _solicitudes = lista;
-        _solicitudSeleccionada = seleccionadaActualizada;
-        if (seleccionadaActualizada == null) {
-          _historialSeleccionado = [];
-          _errorHistorial = null;
-          _cargandoHistorial = false;
         }
       });
     } on ApiException catch (e) {
@@ -220,8 +254,9 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     });
 
     try {
-      final items =
-          await _operadorService.obtenerHistorialSolicitud(solicitud.id);
+      final items = await _operadorService.obtenerHistorialSolicitud(
+        solicitud.id,
+      );
       if (!mounted || seq != _peticionHistorialSeq) return;
       setState(() {
         _historialSeleccionado = items;
@@ -330,96 +365,100 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
     );
   }
 
+  Future<void> _actualizarTrasCambio(int solicitudId) async {
+    await _cargarSolicitudes();
+    if (!mounted) return;
+    final seleccionada = _solicitudSeleccionada;
+    if (seleccionada?.id == solicitudId) {
+      await _seleccionarSolicitud(seleccionada!);
+    }
+  }
+
+  Future<void> _confirmarEstado(int solicitudId) async {
+    if (!mounted || _consultandoEstado.contains(solicitudId)) return;
+    setState(() => _consultandoEstado.add(solicitudId));
+    try {
+      final actualizada = await _operadorService.obtenerSolicitud(solicitudId);
+      if (!mounted) return;
+      setState(() {
+        _aplicarSolicitudConfirmada(actualizada);
+        _pendientesDeConfirmar.remove(solicitudId);
+      });
+      await _actualizarTrasCambio(solicitudId);
+    } catch (error) {
+      if (!mounted) return;
+      _mostrarSnack('No se pudo actualizar el estado de la solicitud: $error');
+    } finally {
+      if (mounted) setState(() => _consultandoEstado.remove(solicitudId));
+    }
+  }
+
   Future<void> _avanzarEstado(Solicitud solicitud) async {
     final siguiente = _siguienteEstado(solicitud);
-    if (siguiente == null || _procesandoAccion) return;
-
-    double? cantidadKg;
-    if (siguiente == EstadoSolicitud.finalizada) {
-      cantidadKg = await _mostrarDialogoFinalizar(solicitud);
-      if (cantidadKg == null || !mounted) return;
+    if (siguiente == null ||
+        _procesandoAccion ||
+        _pendientesDeConfirmar.contains(solicitud.id)) {
+      return;
     }
 
-    if (!mounted) return;
     setState(() => _procesandoAccion = true);
-
     try {
-      await _operadorService.cambiarEstadoSolicitud(
-        solicitudId: solicitud.id,
-        nuevoEstado: siguiente,
-        cantidadRecolectada: cantidadKg,
-      );
-      if (!mounted) return;
+      double? cantidadKg;
+      if (siguiente == EstadoSolicitud.finalizada) {
+        cantidadKg = await _mostrarDialogoFinalizar(solicitud);
+        if (cantidadKg == null || !mounted) return;
+      }
 
-      final estabaSeleccionada = _solicitudSeleccionada?.id == solicitud.id;
-
-      setState(() {
-        _aplicarEstadoLocal(
-          solicitud.id,
-          siguiente,
+      final CambioEstadoOperador cambio;
+      try {
+        cambio = await _operadorService.cambiarEstadoSolicitud(
+          solicitudId: solicitud.id,
+          nuevoEstado: siguiente,
           cantidadRecolectada: cantidadKg,
         );
-      });
+      } on ApiException catch (error) {
+        if (!mounted) return;
+        final codigo = error.statusCode;
+        if (codigo == 409) {
+          setState(() => _pendientesDeConfirmar.add(solicitud.id));
+          _mostrarSnack(
+            'Error 409: ${error.message}. Consultando el estado actual.',
+          );
+          await _confirmarEstado(solicitud.id);
+        } else {
+          _mostrarSnack(
+            codigo == null ? error.message : 'Error $codigo: ${error.message}',
+          );
+        }
+        return;
+      } catch (error) {
+        if (mounted) _mostrarSnack('No se pudo cambiar el estado: $error');
+        return;
+      }
+      if (!mounted) return;
 
-      _mostrarSnack(
-        'Solicitud #${solicitud.id} actualizada a ${_etiquetaEstado(siguiente)}.',
+      final fila = _solicitudes.firstWhere(
+        (item) => item.id == cambio.id,
+        orElse: () => _confirmadas[cambio.id] ?? solicitud,
       );
-
-      try {
-        await _cargarSolicitudes();
-      } catch (_) {
-        // Mantiene el estado actualizado en memoria aunque falle la recarga.
-      }
-
-      if (!mounted) return;
-      if (estabaSeleccionada && _solicitudSeleccionada != null) {
-        await _seleccionarSolicitud(_solicitudSeleccionada!);
-      }
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      final prefix = e.statusCode != null ? 'Error ${e.statusCode}: ' : '';
-      _mostrarSnack('$prefix${e.message}');
-    } catch (e) {
-      if (!mounted) return;
-      _mostrarSnack(e.toString());
+      final datos = fila.toJson()
+        ..['estado'] = cambio.estado.toJson()
+        ..['cancelada'] = cambio.cancelada
+        ..['cantidad_recolectada'] = cambio.cantidadRecolectada;
+      setState(() {
+        _aplicarSolicitudConfirmada(Solicitud.fromJson(datos));
+      });
+      _mostrarSnack('Solicitud #${cambio.id}: ${cambio.mensaje}.');
+      await _actualizarTrasCambio(cambio.id);
     } finally {
-      if (mounted) {
-        setState(() => _procesandoAccion = false);
-      }
+      if (mounted) setState(() => _procesandoAccion = false);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final rolProvider =
-        context.select<AuthProvider, RolUsuario?>((auth) => auth.usuario?.rol);
-    final rolActual = rolProvider ?? widget.usuarioActual?.rol;
-    final esOperador = rolActual == RolUsuario.operador;
-
-    if (!esOperador) {
-      return Scaffold(
-        appBar: AppBar(title: const Text('Administración de Operador')),
-        body: const Center(
-          child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text(
-              'Esta sección está disponible únicamente para cuentas con rol de operador.',
-              textAlign: TextAlign.center,
-            ),
-          ),
-        ),
-      );
-    }
-
-    if (!_cargaInicialDisparada) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) {
-          _iniciarCargaOperador();
-        }
-      });
-    }
-
-    final int? valorFiltroCategoria = _filtroCategoria == null ||
+    final int? valorFiltroCategoria =
+        _filtroCategoria == null ||
             _categorias.any((c) => c.id == _filtroCategoria)
         ? _filtroCategoria
         : null;
@@ -473,7 +512,7 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 Expanded(
                   child: DropdownButtonFormField<EstadoSolicitud?>(
                     key: const ValueKey('filtro_estado_operador'),
-                    value: _filtroEstado,
+                    initialValue: _filtroEstado,
                     decoration: const InputDecoration(labelText: 'Estado'),
                     items: [
                       const DropdownMenuItem<EstadoSolicitud?>(
@@ -496,8 +535,8 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 const SizedBox(width: 12),
                 Expanded(
                   child: DropdownButtonFormField<int?>(
-                    key: ValueKey('filtro_categoria_${_categorias.length}'),
-                    value: valorFiltroCategoria,
+                    key: ValueKey(valorFiltroCategoria),
+                    initialValue: valorFiltroCategoria,
                     decoration: InputDecoration(
                       labelText: 'Categoría',
                       suffixIcon: _cargandoCategorias
@@ -537,60 +576,77 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
             if (_errorMensaje != null)
               Padding(
                 padding: const EdgeInsets.only(bottom: 12),
-                child: Text(
-                  _errorMensaje!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                child: Column(
+                  children: [
+                    Text(
+                      'No se pudo actualizar el listado: $_errorMensaje',
+                      style: TextStyle(
+                        color: Theme.of(context).colorScheme.error,
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _cargarSolicitudes,
+                      child: const Text('Reintentar listado'),
+                    ),
+                  ],
                 ),
               ),
             Expanded(
               child: _cargando
                   ? const Center(child: CircularProgressIndicator())
                   : _solicitudes.isEmpty
-                      ? const Center(
-                          child: Text('No hay solicitudes para mostrar.'),
-                        )
-                      : ListView.separated(
-                          key: const ValueKey('lista_solicitudes_operador'),
-                          itemCount: _solicitudes.length,
-                          separatorBuilder: (_, _) =>
-                              const SizedBox(height: 8),
-                          itemBuilder: (context, index) {
-                            final s = _solicitudes[index];
-                            final siguiente = _siguienteEstado(s);
-                            final categoriaNombre =
-                                _nombreCategoria(s.categoriaId);
+                  ? (_errorMensaje == null
+                        ? const Center(
+                            child: Text('No hay solicitudes para mostrar.'),
+                          )
+                        : const SizedBox.shrink())
+                  : ListView.separated(
+                      key: const ValueKey('lista_solicitudes_operador'),
+                      itemCount: _solicitudes.length,
+                      separatorBuilder: (_, _) => const SizedBox(height: 8),
+                      itemBuilder: (context, index) {
+                        final s = _solicitudes[index];
+                        final siguiente = _siguienteEstado(s);
+                        final categoriaNombre = _nombreCategoria(s.categoriaId);
 
-                            return Card(
-                              key: ValueKey('solicitud_${s.id}'),
-                              child: ListTile(
-                                title: Text(
-                                  '#${s.id} · $categoriaNombre (${_etiquetaEstado(s.estado)})',
-                                ),
-                                subtitle: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(s.descripcion),
-                                    Text(s.direccion),
-                                    if (s.cantidadRecolectada != null)
-                                      Text(
-                                        'Recolectado: ${s.cantidadRecolectada} kg',
-                                      ),
-                                  ],
-                                ),
-                                isThreeLine: true,
-                                onTap: () => _seleccionarSolicitud(s),
-                                trailing: siguiente != null
-                                    ? FilledButton(
-                                        onPressed: _procesandoAccion
-                                            ? null
-                                            : () => _avanzarEstado(s),
-                                        child: Text(_textoAccion(siguiente)),
-                                      )
-                                    : null,
-                              ),
-                            );
-                          },
-                        ),
+                        return Card(
+                          key: ValueKey('solicitud_${s.id}'),
+                          child: ListTile(
+                            title: Text(
+                              '#${s.id} · $categoriaNombre (${_etiquetaEstado(s.estado)})',
+                            ),
+                            subtitle: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(s.descripcion),
+                                Text(s.direccion),
+                                if (s.cantidadRecolectada != null)
+                                  Text(
+                                    'Recolectado: ${s.cantidadRecolectada} kg',
+                                  ),
+                              ],
+                            ),
+                            isThreeLine: true,
+                            onTap: () => _seleccionarSolicitud(s),
+                            trailing: _pendientesDeConfirmar.contains(s.id)
+                                ? TextButton(
+                                    onPressed: _consultandoEstado.contains(s.id)
+                                        ? null
+                                        : () => _confirmarEstado(s.id),
+                                    child: const Text('Consultar estado'),
+                                  )
+                                : siguiente != null
+                                ? FilledButton(
+                                    onPressed: _procesandoAccion
+                                        ? null
+                                        : () => _avanzarEstado(s),
+                                    child: Text(_textoAccion(siguiente)),
+                                  )
+                                : null,
+                          ),
+                        );
+                      },
+                    ),
             ),
             if (_solicitudSeleccionada != null) ...[
               const Divider(height: 24),
@@ -607,50 +663,48 @@ class _AdminOperadorScreenState extends State<AdminOperadorScreen> {
                 child: _cargandoHistorial
                     ? const Center(child: CircularProgressIndicator())
                     : _errorHistorial != null
-                        ? Center(
-                            child: Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Text(
-                                  _errorHistorial!,
-                                  textAlign: TextAlign.center,
-                                  style: TextStyle(
-                                    color: Theme.of(context).colorScheme.error,
-                                  ),
-                                ),
-                                const SizedBox(height: 6),
-                                TextButton.icon(
-                                  onPressed: () => _seleccionarSolicitud(
-                                    _solicitudSeleccionada!,
-                                  ),
-                                  icon: const Icon(Icons.refresh, size: 16),
-                                  label: const Text('Reintentar'),
-                                ),
-                              ],
-                            ),
-                          )
-                        : _historialSeleccionado.isEmpty
-                            ? const Center(
-                                child: Text('Sin registros en el historial.'),
-                              )
-                            : ListView.builder(
-                                key: ValueKey(
-                                  'historial_${_solicitudSeleccionada!.id}',
-                                ),
-                                itemCount: _historialSeleccionado.length,
-                                itemBuilder: (context, idx) {
-                                  final h = _historialSeleccionado[idx];
-                                  return ListTile(
-                                    dense: true,
-                                    title: Text(
-                                      _etiquetaAccionHistorial(h.accion),
-                                    ),
-                                    subtitle: Text(
-                                      '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'} → ${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
-                                    ),
-                                  );
-                                },
+                    ? Center(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Text(
+                              _errorHistorial!,
+                              textAlign: TextAlign.center,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
                               ),
+                            ),
+                            const SizedBox(height: 6),
+                            TextButton.icon(
+                              onPressed: () => _seleccionarSolicitud(
+                                _solicitudSeleccionada!,
+                              ),
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: const Text('Reintentar'),
+                            ),
+                          ],
+                        ),
+                      )
+                    : _historialSeleccionado.isEmpty
+                    ? const Center(
+                        child: Text('Sin registros en el historial.'),
+                      )
+                    : ListView.builder(
+                        key: ValueKey(
+                          'historial_${_solicitudSeleccionada!.id}',
+                        ),
+                        itemCount: _historialSeleccionado.length,
+                        itemBuilder: (context, idx) {
+                          final h = _historialSeleccionado[idx];
+                          return ListTile(
+                            dense: true,
+                            title: Text(_etiquetaAccionHistorial(h.accion)),
+                            subtitle: Text(
+                              '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'} → ${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                            ),
+                          );
+                        },
+                      ),
               ),
             ],
           ],
@@ -727,10 +781,7 @@ class _DialogoCantidadRecolectadaState
           },
           child: const Text('Cancelar'),
         ),
-        FilledButton(
-          onPressed: _confirmar,
-          child: const Text('Confirmar'),
-        ),
+        FilledButton(onPressed: _confirmar, child: const Text('Confirmar')),
       ],
     );
   }

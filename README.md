@@ -1,50 +1,50 @@
 ﻿# Proyecto-Sistema05
 
-# Sistema de RecolecciÃ³n de Reciclables
+# Sistema de Recolección de Reciclables
 
-Proyecto final de la materia **ProgramaciÃ³n de Dispositivos MÃ³viles**.
+Proyecto final de la materia **Programación de Dispositivos Móviles**.
 
-## DescripciÃ³n
+## Descripción
 
-Sistema multiplataforma que permite a los usuarios registrar solicitudes de recolecciÃ³n de materiales reciclables, adjuntar evidencias fotogrÃ¡ficas, indicar su ubicaciÃ³n y consultar el estado de sus solicitudes.
+Sistema multiplataforma que permite a los usuarios registrar solicitudes de recolección de materiales reciclables, adjuntar evidencias fotográficas, indicar su ubicación y consultar el estado de sus solicitudes.
 
-Los operadores podrÃ¡n administrar las solicitudes, actualizar su estado y registrar las recolecciones realizadas.
+Los operadores podrán administrar las solicitudes, actualizar su estado y registrar las recolecciones realizadas.
 
-## TecnologÃ­as utilizadas
+## Tecnologías utilizadas
 
 - **Frontend:** Flutter y Dart.
 - **Backend:** Node.js y Express.
 - **Base de datos:** MySQL.
-- **ComunicaciÃ³n:** API REST mediante HTTP y JSON.
-- **AutenticaciÃ³n:** JSON Web Tokens (JWT).
+- **Comunicación:** API REST mediante HTTP y JSON.
+- **Autenticación:** JSON Web Tokens (JWT).
 - **Control de versiones:** Git y GitHub.
 
 ## Estructura del proyecto
 
 ```text
 Proyecto-Sistema05/
-â”œâ”€â”€ frontend/       # AplicaciÃ³n Flutter
-â”œâ”€â”€ backend/        # Servidor Node.js y Express
-â”‚   â”œâ”€â”€ scripts/    # Scripts auxiliares
-â”‚   â”œâ”€â”€ src/
-â”‚   â”‚   â”œâ”€â”€ config/       # ConfiguraciÃ³n de base de datos
-â”‚   â”‚   â”œâ”€â”€ controllers/  # Controladores
-â”‚   â”‚   â”œâ”€â”€ middlewares/  # AutenticaciÃ³n, roles y errores
-â”‚   â”‚   â”œâ”€â”€ routes/       # Rutas de la API
-â”‚   â”‚   â””â”€â”€ services/     # Servicios de autenticaciÃ³n
-â”‚   â”œâ”€â”€ uploads/    # Archivos subidos
-â”‚   â”œâ”€â”€ server.js
-â”‚   â”œâ”€â”€ package.json
-â”‚   â””â”€â”€ .env.example
-â”œâ”€â”€ database/
-â”‚   â”œâ”€â”€ schema.sql  # CreaciÃ³n de la base de datos y tablas
-â”‚   â””â”€â”€ seed.sql    # Datos iniciales de prueba
-â”œâ”€â”€ docs/
-â”‚   â”œâ”€â”€ diagramas/      # Diagramas del sistema
-â”‚   â””â”€â”€ api-contract.md # Contrato de comunicaciÃ³n de la API
-â”œâ”€â”€ .github/        # Plantillas de colaboraciÃ³n
-â”œâ”€â”€ .gitignore
-â””â”€â”€ README.md
+├── frontend/       # Aplicación Flutter
+├── backend/        # Servidor Node.js y Express
+│   ├── scripts/    # Scripts auxiliares
+│   ├── src/
+│   │   ├── config/       # Configuración de base de datos
+│   │   ├── controllers/  # Controladores
+│   │   ├── middlewares/  # Autenticación, roles y errores
+│   │   ├── routes/       # Rutas de la API
+│   │   └── services/     # Servicios de autenticación
+│   ├── uploads/    # Archivos subidos
+│   ├── server.js
+│   ├── package.json
+│   └── .env.example
+├── database/
+│   ├── schema.sql  # Creación de la base de datos y tablas
+│   └── seed.sql    # Datos iniciales de prueba
+├── docs/
+│   ├── diagramas/      # Diagramas del sistema
+│   └── api-contract.md # Contrato de comunicación de la API
+├── .github/        # Plantillas de colaboración
+├── .gitignore
+└── README.md
 ```
 
 ## Requisitos previos
@@ -57,7 +57,7 @@ Para ejecutar el proyecto localmente se necesita:
 - Git.
 - Visual Studio Code u otro editor compatible.
 
-## InstalaciÃ³n
+## Instalación
 
 ### 1. Clonar el repositorio
 
@@ -71,8 +71,10 @@ cd Proyecto-Sistema05
 ```bash
 cd frontend
 flutter pub get
-flutter run -d chrome
+flutter run -d web-server --web-hostname localhost --web-port 8080
 ```
+
+Abrir `http://localhost:8080` en Chrome. El origen debe estar autorizado en `CORS_ORIGIN`.
 
 Para ejecutar en Android o Windows, seleccionar el dispositivo compatible mediante:
 
@@ -80,30 +82,30 @@ Para ejecutar en Android o Windows, seleccionar el dispositivo compatible median
 flutter devices
 ```
 
-## ConfiguraciÃ³n de la conexiÃ³n con el backend (Flutter)
+## Configuración de la conexión con el backend (Flutter)
 
-La aplicaciÃ³n Flutter utiliza una URL base configurable para comunicarse con la API. La configuraciÃ³n se encuentra centralizada en `frontend/lib/core/api_config.dart`.
+La aplicación Flutter utiliza una URL base configurable para comunicarse con la API. La configuración se encuentra centralizada en `frontend/lib/core/api_config.dart`.
 
-### URLs segÃºn el dispositivo
+### URLs según el dispositivo
 
 | Plataforma | URL base |
 |---|---|
 | Web (Chrome) | `http://localhost:3000/api` |
 | Windows | `http://localhost:3000/api` |
 | Emulador Android | `http://10.0.2.2:3000/api` |
-| Celular fÃ­sico | `http://IP_DE_LA_PC:3000/api` |
+| Celular físico | `http://IP_DE_LA_PC:3000/api` |
 
-**Celular fÃ­sico:** reemplazar `IP_DE_LA_PC` por la direcciÃ³n IPv4 de la computadora donde se ejecuta el backend. Ambos dispositivos deben estar conectados a la misma red Wi-Fi. TambiÃ©n es necesario permitir las conexiones al puerto 3000 en el firewall si corresponde.
+**Celular físico:** reemplazar `IP_DE_LA_PC` por la dirección IPv4 de la computadora donde se ejecuta el backend. Ambos dispositivos deben estar conectados a la misma red Wi-Fi. También es necesario permitir las conexiones al puerto 3000 en el firewall si corresponde.
 
-### ConfiguraciÃ³n personalizada
+### Configuración personalizada
 
-La URL tambiÃ©n puede modificarse al ejecutar Flutter, sin cambiar el cÃ³digo:
+La URL también puede modificarse al ejecutar Flutter, sin cambiar el código:
 
 ```bash
 flutter run --dart-define=API_BASE_URL=http://localhost:3000/api
 ```
 
-Para Android fÃ­sico, por ejemplo:
+Para Android físico, por ejemplo:
 
 ```bash
 flutter run --dart-define=API_BASE_URL=http://192.168.1.100:3000/api
@@ -111,17 +113,17 @@ flutter run --dart-define=API_BASE_URL=http://192.168.1.100:3000/api
 
 Reemplazar `192.168.1.100` por la IPv4 real de la computadora.
 
-### Requisitos de conexiÃ³n
+### Requisitos de conexión
 
-- El servidor backend debe estar ejecutÃ¡ndose.
-- La API debe estar disponible en el puerto 3000.
-- La ruta de verificaciÃ³n de conexiÃ³n es `GET /api/health`.
-- La ruta `GET /api/health/db` permite comprobar la conexiÃ³n con MySQL.
-- Si no se puede conectar al servidor, la aplicaciÃ³n muestra un mensaje de error en lugar de cerrarse.
+- El servidor backend debe estar ejecutándose.
+- La API debe estar disponible en el puerto configurado mediante `PORT` (3000 por defecto).
+- La ruta de verificación de conexión es `GET /api/health`.
+- La ruta `GET /api/health/db` permite comprobar la conexión con MySQL.
+- Si no se puede conectar al servidor, la aplicación muestra un mensaje de error en lugar de cerrarse.
 
 ### 3. Configurar el backend
 
-Desde la raÃ­z del proyecto:
+Desde la raíz del proyecto:
 
 ```bash
 cd backend
@@ -132,6 +134,8 @@ Crear el archivo `.env` a partir de `.env.example` y configurar las variables co
 
 ```env
 PORT=3000
+NODE_ENV=development
+CORS_ORIGIN=http://localhost:8080,http://localhost:8081
 
 DB_HOST=localhost
 DB_PORT=3306
@@ -141,6 +145,8 @@ DB_NAME=recoleccion_reciclables
 
 JWT_SECRET=coloca_aqui_una_clave_segura
 JWT_EXPIRES_IN=1d
+
+UPLOADS_DIR=uploads
 ```
 
 Se debe establecer una clave segura para `JWT_SECRET` y configurar los datos de acceso correspondientes a MySQL.
@@ -151,20 +157,52 @@ Iniciar el servidor en modo desarrollo:
 npm run dev
 ```
 
-TambiÃ©n se puede iniciar en modo normal:
+También se puede iniciar en modo normal:
 
 ```bash
 npm start
 ```
 
-La API estarÃ¡ disponible, de forma predeterminada, en:
+El servidor escucha en `0.0.0.0` y utiliza el puerto configurado mediante `PORT`. La API estará disponible, de forma predeterminada, en:
 
 `http://localhost:3000`
 
-Rutas de verificaciÃ³n:
+Rutas de verificación:
 
 - `GET http://localhost:3000/api/health`
 - `GET http://localhost:3000/api/health/db`
+
+#### Acceso desde dispositivos en la red local
+
+| Variable | Descripción |
+|---|---|
+| `PORT` | Puerto del servidor (3000 por defecto). |
+| `NODE_ENV` | Entorno de ejecución. |
+| `CORS_ORIGIN` | Orígenes web autorizados, separados por comas. |
+| `UPLOADS_DIR` | Directorio de evidencias; las rutas relativas se resuelven desde `backend/`. |
+
+1. Conectar los dispositivos a la misma red local de confianza.
+2. Ejecutar `ipconfig` en la computadora que aloja el backend y obtener la IPv4 del adaptador Wi-Fi o Ethernet activo.
+3. Si es necesario, permitir conexiones entrantes al puerto configurado en el firewall, únicamente para la red privada de confianza.
+4. Iniciar el backend con `npm start` y utilizar la IPv4 de la computadora como dirección de la API, no `0.0.0.0` ni `localhost` desde otro dispositivo.
+
+Ejemplo de URL base: `http://192.168.0.18:3000/api`. Sustituir la IP y el puerto por los correspondientes al entorno local.
+
+Para probar Flutter Web desde la carpeta `frontend`:
+
+```bash
+flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=http://192.168.0.18:3000/api
+```
+
+Abrir `http://localhost:8080` en Chrome. Este origen debe estar incluido en `CORS_ORIGIN`. Si se sirve Flutter Web desde otro origen, agregar su esquema, host y puerto exactos a la lista y reiniciar el backend.
+
+Para comprobar la conexión, realizar peticiones a `GET /api/health`, `GET /api/health/db` y `POST /api/auth/login` utilizando la IP y el puerto del servidor.
+
+CORS proporciona permisos únicamente a los orígenes web autorizados. Los orígenes no autorizados no reciben el encabezado `Access-Control-Allow-Origin`; el navegador impide acceder a la respuesta. Postman y los clientes móviles nativos pueden realizar peticiones sin encabezado `Origin`. CORS no sustituye la autenticación JWT.
+
+No incluir el archivo `.env`, contraseñas, tokens, secretos ni fotografías en GitHub. Si se cambia `UPLOADS_DIR`, mantener el nuevo directorio fuera del control de versiones y conservar los archivos existentes. La configuración HTTP está destinada a pruebas en una red local de confianza; en producción se debe utilizar HTTPS.
+
+Se verificó el acceso mediante la IP local desde la computadora, la autenticación, CORS (incluida la petición preflight), la integración con Flutter Web y la carga y consulta de evidencias. La comprobación desde un dispositivo móvil físico permanece pendiente.
 
 ### 4. Configurar la base de datos
 
@@ -182,52 +220,52 @@ SOURCE ruta/al/proyecto/database/seed.sql;
 
 El esquema contiene las siguientes tablas:
 
-| Tabla | DescripciÃ³n |
+| Tabla | Descripción |
 |---|---|
-| `usuarios` | Cuentas, contraseÃ±as cifradas y roles. |
+| `usuarios` | Cuentas, contraseñas cifradas y roles. |
 | `categorias` | Tipos de materiales reciclables. |
-| `solicitudes` | Solicitudes de recolecciÃ³n, ubicaciÃ³n y estado. |
+| `solicitudes` | Solicitudes de recolección, ubicación y estado. |
 | `evidencias` | Archivos asociados a las solicitudes. |
 | `historial` | Registro de acciones y cambios de estado. |
 
-El archivo `seed.sql` incluye dos cuentas de prueba (usuario y operador), cuatro categorÃ­as de materiales y cuatro solicitudes de ejemplo.
+El archivo `seed.sql` incluye dos cuentas de prueba (usuario y operador), cuatro categorías de materiales y cuatro solicitudes de ejemplo.
 
 ### 5. Endpoints implementados
 
-Actualmente, el backend cuenta con los siguientes endpoints implementados:
+Entre los endpoints implementados del backend se encuentran los siguientes:
 
-| MÃ©todo | Ruta | DescripciÃ³n | Acceso |
+| Método | Ruta | Descripción | Acceso |
 |---|---|---|---|
-| GET | `/api/health` | Verificar el estado del servidor. | PÃºblico |
-| GET | `/api/health/db` | Verificar la conexiÃ³n con MySQL. | PÃºblico |
-| POST | `/api/auth/registro` | Registrar un usuario. | PÃºblico |
-| POST | `/api/auth/login` | Iniciar sesiÃ³n y obtener un JWT. | PÃºblico |
+| GET | `/api/health` | Verificar el estado del servidor. | Público |
+| GET | `/api/health/db` | Verificar la conexión con MySQL. | Público |
+| POST | `/api/auth/registro` | Registrar un usuario. | Público |
+| POST | `/api/auth/login` | Iniciar sesión y obtener un JWT. | Público |
 | GET | `/api/auth/me` | Consultar los datos del usuario autenticado. | Autenticado |
 
-La autenticaciÃ³n utiliza JWT mediante el encabezado:
+La autenticación utiliza JWT mediante el encabezado:
 
 ```http
 Authorization: Bearer TOKEN_JWT
 ```
 
-El registro pÃºblico asigna el rol `usuario`. Las cuentas de operador se preparan mediante el script de datos iniciales.
+El registro público asigna el rol `usuario`. Las cuentas de operador se preparan mediante el script de datos iniciales.
 
-### 6. DocumentaciÃ³n de la API
+### 6. Documentación de la API
 
-El archivo `docs/api-contract.md` contiene el contrato de comunicaciÃ³n entre Flutter y el backend.
+El archivo `docs/api-contract.md` contiene el contrato de comunicación entre Flutter y el backend.
 
-En Ã©l se describen las rutas previstas para los mÃ³dulos de:
+En él se describen las rutas previstas para los módulos de:
 
-- AutenticaciÃ³n y usuarios.
-- CategorÃ­as de materiales.
-- Solicitudes de recolecciÃ³n.
+- Autenticación y usuarios.
+- Categorías de materiales.
+- Solicitudes de recolección.
 - Cambios de estado.
 - Historial.
-- Evidencias fotogrÃ¡ficas.
+- Evidencias fotográficas.
 
-**Importante:** el contrato define las especificaciones de comunicaciÃ³n del sistema. No todos los endpoints descritos se encuentran implementados todavÃ­a. Para conocer las rutas disponibles actualmente, consultar la secciÃ³n de endpoints implementados de este README y el cÃ³digo del backend.
+**Importante:** el contrato define las especificaciones de comunicación del sistema. Para conocer las rutas disponibles actualmente, consultar las secciones de endpoints de este README y el código del backend.
 
-## OrganizaciÃ³n del trabajo
+## Organización del trabajo
 
 El desarrollo se realiza mediante ramas independientes.
 
@@ -236,7 +274,7 @@ El desarrollo se realiza mediante ramas independientes.
 3. Implementar y probar los cambios.
 4. Realizar commits descriptivos.
 5. Crear un Pull Request.
-6. Solicitar revisiÃ³n de otro integrante antes de integrar los cambios.
+6. Solicitar revisión de otro integrante antes de integrar los cambios.
 
 No se desarrolla directamente sobre `main`.
 
@@ -244,17 +282,19 @@ No se desarrolla directamente sobre `main`.
 
 El proyecto cuenta con la estructura principal del frontend, backend y base de datos.
 
-- AplicaciÃ³n Flutter con pantallas de autenticaciÃ³n, navegaciÃ³n y perfil.
+- Aplicación Flutter con pantallas de autenticación, navegación y perfil.
 - Preferencia de tema claro y oscuro con persistencia local.
 - Servidor Node.js y Express configurado.
-- ConexiÃ³n con MySQL mediante un pool de conexiones.
+- Conexión con MySQL mediante un pool de conexiones.
 - Esquema de base de datos con cinco tablas y relaciones.
-- Datos iniciales de prueba para usuarios, categorÃ­as y solicitudes.
-- AutenticaciÃ³n mediante registro, inicio de sesiÃ³n y consulta del usuario actual.
-- Middleware de autenticaciÃ³n, autorizaciÃ³n por roles y manejo de errores.
-- Contrato de API y documentaciÃ³n tÃ©cnica.
+- Datos iniciales de prueba para usuarios, categorías y solicitudes.
+- Autenticación mediante registro, inicio de sesión y consulta del usuario actual.
+- Middleware de autenticación, autorización por roles y manejo de errores.
+- Contrato de API y documentación técnica.
 
-Los mÃ³dulos de categorÃ­as, administraciÃ³n de solicitudes, historial y evidencias se encuentran contemplados en el contrato de API y estÃ¡n pendientes de completar su implementaciÃ³n.
+El backend incluye los módulos de categorías, solicitudes, historial y evidencias. La integración de los recursos móviles continúa en desarrollo.
+
+- Acceso al backend mediante red local, con puerto, orígenes CORS y almacenamiento de evidencias configurables.
 
 ## Categorías y evidencias fotográficas
 
@@ -286,10 +326,10 @@ Los nombres de las categorías son obligatorios, admiten hasta 80 caracteres y n
 - Una fotografía por petición.
 - Validación mediante firmas binarias.
 - Nombres únicos generados mediante UUID.
-- Almacenamiento local en `backend/uploads/`.
+- Almacenamiento local configurable mediante `UPLOADS_DIR` (por defecto, `backend/uploads/`).
 - Registro de metadatos en MySQL.
 
-La carpeta de almacenamiento se crea automáticamente cuando es necesario y está excluida del control de versiones mediante `.gitignore`.
+La carpeta de almacenamiento se crea automáticamente cuando es necesario. El directorio predeterminado está excluido del control de versiones mediante `.gitignore`.
 
 Las fotografías no son públicas. Para consultarlas se requiere un token JWT y permisos sobre la solicitud correspondiente.
 

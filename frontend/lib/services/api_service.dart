@@ -2,27 +2,35 @@ import 'package:dio/dio.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../core/api_config.dart';
+import '../models/usuario.dart';
+import 'cache_service.dart';
 
 class ApiService {
   static final ApiService _instance = ApiService._internal();
 
   factory ApiService() => _instance;
 
-  late final Dio _dio;
+  final Dio _dio;
+  final CacheService cache;
+  Future<void> Function()? _onSessionExpired;
 
-  ApiService._internal() {
-    _dio = Dio(
-      BaseOptions(
-        baseUrl: ApiConfig.baseUrl,
-        connectTimeout: const Duration(seconds: 10),
-        receiveTimeout: const Duration(seconds: 10),
-        headers: {
-          'Content-Type': 'application/json',
-          'Accept': 'application/json',
-        },
-      ),
-    );
+  ApiService._internal()
+    : this.withClient(
+        Dio(
+          BaseOptions(
+            baseUrl: ApiConfig.baseUrl,
+            connectTimeout: const Duration(seconds: 10),
+            receiveTimeout: const Duration(seconds: 10),
+            headers: {
+              'Content-Type': 'application/json',
+              'Accept': 'application/json',
+            },
+          ),
+        ),
+      );
 
+  ApiService.withClient(this._dio, {CacheService? cache})
+    : cache = cache ?? CacheService() {
     // Interceptor para agregar automáticamente el token JWT.
     _dio.interceptors.add(
       InterceptorsWrapper(
@@ -40,49 +48,86 @@ class ApiService {
     );
   }
 
-  // GET
+  void startSession(Usuario user, Future<void> Function() onSessionExpired) {
+    _onSessionExpired = onSessionExpired;
+    cache.startSession(user);
+  }
+
+  Future<void> endSession({int? storedUserId}) {
+    _onSessionExpired = null;
+    return cache.endSession(storedUserId: storedUserId);
+  }
+
   Future<dynamic> get(
     String endpoint, {
     Map<String, dynamic>? queryParameters,
+  }) {
+    return _request('GET', endpoint, queryParameters: queryParameters);
+  }
+
+  Future<dynamic> post(String endpoint, {dynamic data}) {
+    return _request('POST', endpoint, data: data);
+  }
+
+  Future<dynamic> put(String endpoint, {dynamic data}) {
+    return _request('PUT', endpoint, data: data);
+  }
+
+  Future<dynamic> patch(String endpoint, {dynamic data}) {
+    return _request('PATCH', endpoint, data: data);
+  }
+
+  Future<dynamic> _request(
+    String method,
+    String endpoint, {
+    dynamic data,
+    Map<String, dynamic>? queryParameters,
   }) async {
+    final session = cache.session;
+    final read = method == 'GET'
+        ? cache.beginRead(endpoint, queryParameters)
+        : null;
     try {
-      final response = await _dio.get(
+      final response = await _dio.request(
         endpoint,
+        data: data,
         queryParameters: queryParameters,
+        options: Options(method: method),
       );
+      final status = response.statusCode ?? 0;
+      if (status >= 200 && status < 300) {
+        if (read != null) await cache.store(read, response.data);
+        await _invalidateAfterMutation(session, method, endpoint);
+      }
       return response.data;
     } on DioException catch (e) {
+      final onSessionExpired = _onSessionExpired;
+      if (e.response?.statusCode == 401 &&
+          endpoint != '/auth/login' &&
+          endpoint != '/auth/registro' &&
+          session != null &&
+          identical(session, cache.session) &&
+          onSessionExpired != null) {
+        await onSessionExpired();
+      }
       throw ApiException.fromDio(e);
     }
   }
 
-  // POST
-  Future<dynamic> post(String endpoint, {dynamic data}) async {
-    try {
-      final response = await _dio.post(endpoint, data: data);
-      return response.data;
-    } on DioException catch (e) {
-      throw ApiException.fromDio(e);
+  Future<void> _invalidateAfterMutation(
+    CacheSession? session,
+    String method,
+    String endpoint,
+  ) async {
+    if (method == 'POST' && endpoint == '/solicitudes') {
+      await cache.invalidateSolicitudes(session);
     }
-  }
-
-  // PUT
-  Future<dynamic> put(String endpoint, {dynamic data}) async {
-    try {
-      final response = await _dio.put(endpoint, data: data);
-      return response.data;
-    } on DioException catch (e) {
-      throw ApiException.fromDio(e);
-    }
-  }
-
-  // PATCH
-  Future<dynamic> patch(String endpoint, {dynamic data}) async {
-    try {
-      final response = await _dio.patch(endpoint, data: data);
-      return response.data;
-    } on DioException catch (e) {
-      throw ApiException.fromDio(e);
+    if (method == 'PUT' || method == 'PATCH') {
+      final match = RegExp(r'^/solicitudes/([1-9][0-9]*)(/cancelar|/estado)?$')
+          .firstMatch(endpoint);
+      if (match != null) {
+        await cache.invalidateSolicitudes(session, id: int.parse(match[1]!));
+      }
     }
   }
 

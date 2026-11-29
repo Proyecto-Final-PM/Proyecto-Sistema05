@@ -8,8 +8,11 @@ import '../services/api_service.dart';
 import '../services/auth_repository.dart';
 
 class AuthProvider extends ChangeNotifier {
+  AuthProvider({ApiService? apiService})
+    : _apiService = apiService ?? ApiService();
+
   final AuthRepository _authRepository = AuthRepository();
-  final ApiService _apiService = ApiService();
+  final ApiService _apiService;
 
   Usuario? _usuario;
   bool _isLoading = false;
@@ -39,12 +42,9 @@ class AuthProvider extends ChangeNotifier {
 
       final preferences = await SharedPreferences.getInstance();
 
-      await preferences.setString(
-        'usuario',
-        jsonEncode(usuario.toJson()),
-      );
+      await preferences.setString('usuario', jsonEncode(usuario.toJson()));
 
-      _usuario = usuario;
+      _activarSesion(usuario);
     } on ApiException catch (e) {
       if (e.statusCode == 401) {
         await _limpiarSesion();
@@ -58,13 +58,38 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> _limpiarSesion() async {
-    await _apiService.eliminarToken();
+  void _activarSesion(Usuario usuario) {
+    _apiService.startSession(usuario, logout);
+    _usuario = usuario;
+  }
 
+  Future<void> _limpiarSesion() async {
+    final activeSession = _apiService.cache.session != null;
+    final cleanup = activeSession ? _apiService.endSession() : null;
     final preferences = await SharedPreferences.getInstance();
+    if (cleanup == null) {
+      await _apiService.endSession(
+        storedUserId: _usuarioGuardadoId(preferences),
+      );
+    } else {
+      await cleanup;
+    }
+    await _apiService.eliminarToken();
     await preferences.remove('usuario');
 
     _usuario = null;
+  }
+
+  int? _usuarioGuardadoId(SharedPreferences preferences) {
+    try {
+      final raw = preferences.getString('usuario');
+      if (raw == null) return null;
+      final user = jsonDecode(raw);
+      final id = user is Map ? user['id'] : null;
+      return id is int && id > 0 ? id : null;
+    } catch (_) {
+      return null;
+    }
   }
 
   // Iniciar sesión.
@@ -85,13 +110,14 @@ class AuthProvider extends ChangeNotifier {
 
       final usuario = Usuario.fromJson(usuarioJson);
 
+      if (_apiService.cache.session != null) await _apiService.endSession();
       await _apiService.guardarToken(token);
 
       final preferences = await SharedPreferences.getInstance();
 
       await preferences.setString('usuario', jsonEncode(usuario.toJson()));
 
-      _usuario = usuario;
+      _activarSesion(usuario);
       _isLoading = false;
       notifyListeners();
 
@@ -137,12 +163,7 @@ class AuthProvider extends ChangeNotifier {
 
   // Cerrar sesión.
   Future<void> logout() async {
-    await _apiService.eliminarToken();
-
-    final preferences = await SharedPreferences.getInstance();
-    await preferences.remove('usuario');
-
-    _usuario = null;
+    await _limpiarSesion();
     _errorMessage = null;
 
     notifyListeners();

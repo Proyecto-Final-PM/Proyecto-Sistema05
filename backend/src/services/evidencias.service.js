@@ -6,7 +6,8 @@ const { randomUUID } = require('node:crypto');
 // Ruta absoluta de almacenamiento
 const UPLOADS_DIR = path.resolve(
     __dirname,
-    '../../uploads'
+    '../..',
+    process.env.UPLOADS_DIR || 'uploads'
 );
 
 // Convertir una evidencia al formato del contrato

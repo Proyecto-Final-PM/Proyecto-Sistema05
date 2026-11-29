@@ -10,8 +10,33 @@ const evidenciasRoutes = require('./routes/evidencias.routes');
 
 const app = express();
 
-app.use(cors());
+// Orígenes autorizados mediante variables de entorno
+const origenesPermitidos = (process.env.CORS_ORIGIN || '')
+    .split(',')
+    .map(origen => origen.trim())
+    .filter(Boolean);
+
+const opcionesCors = {
+    origin: (origin, callback) => {
+        // Permitir clientes sin encabezado Origin,
+        // como Postman y aplicaciones móviles nativas
+        if (!origin) {
+            return callback(null, true);
+        }
+
+        // Verificar si el origen está autorizado
+        if (origenesPermitidos.includes(origin)) {
+            return callback(null, true);
+        }
+
+        // No proporcionar permisos CORS al origen
+        return callback(null, false);
+    }
+};
+
+app.use(cors(opcionesCors));
 app.use(express.json());
+
 app.use('/api/categorias', categoriasRoutes);
 app.use('/api', evidenciasRoutes);
 

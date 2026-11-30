@@ -52,16 +52,15 @@ class _ListadoScreenState extends State<ListadoScreen> {
           estado: estado,
           cancelada: cancelada,
         );
+
+        await solicitudProvider.cargarCategorias();
       } else {
-        await solicitudProvider.cargarSolicitudes();
+        await solicitudProvider.reintentarListado();
       }
 
-      solicitudProvider.cargarCategorias();
-      // ISSUE #40: Consultar solicitudes y categorías.
-      solicitudProvider.reintentarListado();
+      if (!mounted) return;
 
       _shakeProvider = shakeProvider;
-
       _shakeProvider!.addListener(_sincronizarDetector);
 
       _sincronizarDetector();

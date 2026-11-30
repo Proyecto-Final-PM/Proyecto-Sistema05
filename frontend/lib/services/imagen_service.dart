@@ -9,6 +9,8 @@ class ImagenService {
       return await _picker.pickImage(
         source: ImageSource.camera,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
     } catch (e) {
       throw Exception('No se pudo acceder a la cámara: $e');
@@ -21,6 +23,8 @@ class ImagenService {
       return await _picker.pickImage(
         source: ImageSource.gallery,
         imageQuality: 85,
+        maxWidth: 1600,
+        maxHeight: 1600,
       );
     } catch (e) {
       throw Exception('No se pudo seleccionar la imagen: $e');

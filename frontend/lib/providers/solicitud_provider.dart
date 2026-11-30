@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:image_picker/image_picker.dart';
 import 'package:flutter/material.dart';
 
 import '../models/categoria.dart';
@@ -385,16 +386,36 @@ class SolicitudProvider extends ChangeNotifier {
     required double longitud,
     bool refrescarListado = true,
   }) async {
-    if (_disposed) return false;
+    final solicitud = await crearSolicitudConResultado(
+      categoriaId: categoriaId,
+      descripcion: descripcion,
+      direccion: direccion,
+      latitud: latitud,
+      longitud: longitud,
+      refrescarListado: refrescarListado,
+    );
+
+    return solicitud != null;
+  }
+
+  // Crear solicitud y devolver el objeto para obtener su ID.
+  Future<Solicitud?> crearSolicitudConResultado({
+    required int categoriaId,
+    required String descripcion,
+    required String direccion,
+    required double latitud,
+    required double longitud,
+    bool refrescarListado = true,
+  }) async {
+    if (_disposed) return null;
 
     final versionSesion = _versionSesion;
 
     _errorSolicitudes = null;
-
     notifyListeners();
 
     try {
-      await _solicitudService.crearSolicitud(
+      final solicitud = await _solicitudService.crearSolicitud(
         categoriaId: categoriaId,
         descripcion: descripcion,
         direccion: direccion,
@@ -402,18 +423,50 @@ class SolicitudProvider extends ChangeNotifier {
         longitud: longitud,
       );
 
-      if (!_sesionVigente(versionSesion)) return false;
+      if (!_sesionVigente(versionSesion)) return null;
 
       if (refrescarListado) {
         await cargarSolicitudes();
       }
 
-      return _sesionVigente(versionSesion);
+      if (!_sesionVigente(versionSesion)) return null;
+
+      return solicitud;
+    } catch (e) {
+      if (!_sesionVigente(versionSesion)) return null;
+
+      _errorSolicitudes = _mensajeError(e);
+      notifyListeners();
+
+      return null;
+    }
+  }
+
+  // Subir fotografía como evidencia de una solicitud.
+  Future<bool> subirEvidencia({
+    required int solicitudId,
+    required XFile imagen,
+  }) async {
+    if (_disposed) return false;
+
+    final versionSesion = _versionSesion;
+
+    _errorSolicitudes = null;
+    notifyListeners();
+
+    try {
+      await _solicitudService.subirEvidencia(
+        solicitudId: solicitudId,
+        imagen: imagen,
+      );
+
+      if (!_sesionVigente(versionSesion)) return false;
+
+      return true;
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return false;
 
       _errorSolicitudes = _mensajeError(e);
-
       notifyListeners();
 
       return false;
@@ -507,6 +560,7 @@ class SolicitudProvider extends ChangeNotifier {
 
     await cargarSolicitudes();
   }
+
   // Aplicar filtros provenientes de las tarjetas del dashboard.
   Future<void> aplicarFiltrosDashboard({
     String? estado,
@@ -519,6 +573,7 @@ class SolicitudProvider extends ChangeNotifier {
 
     await cargarSolicitudes();
   }
+
   // Cargar categorías.
   // ISSUE #40: Consultar categorías con metadatos.
   Future<void> cargarCategorias() async {

@@ -1014,7 +1014,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
     return ContenedorAdaptable(
       mostrarNavegacionPrincipal: true,
-      indiceSeleccionado: 1,
+      indiceSeleccionado: 4,
       anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
         automaticallyImplyLeading: false,

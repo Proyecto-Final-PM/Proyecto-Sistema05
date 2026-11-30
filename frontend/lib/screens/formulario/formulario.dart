@@ -698,9 +698,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
       indiceSeleccionado: 2,
       anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
-        backgroundColor: fondoPantalla,
+        backgroundColor: Theme.of(context).colorScheme.primary,
+        foregroundColor: Colors.white,
         title: Text(
           _esEdicion ? 'Editar Solicitud' : 'Formulario de Recolección',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
         ),
         actions: [
           IconButton(

@@ -125,16 +125,19 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
     if (confirmar != true || !mounted) return;
 
+    final scaffoldMessenger = ScaffoldMessenger.of(this.context);
+
     final resultado = await provider.cancelarSolicitud(_solicitudId!);
 
     if (!mounted) return;
 
-    ScaffoldMessenger.of(context).showSnackBar(
+    scaffoldMessenger.showSnackBar(
       SnackBar(
         content: Text(
           resultado
               ? 'Solicitud cancelada correctamente.'
-              : provider.errorCancelacion ?? 'No se pudo cancelar la solicitud.',
+              : provider.errorCancelacion ??
+                  'No se pudo cancelar la solicitud.',
         ),
       ),
     );

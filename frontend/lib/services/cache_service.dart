@@ -125,18 +125,36 @@ class CacheService {
   }
 
   Future<void> invalidateSolicitudes(CacheSession? session, {int? id}) {
-    if (session == null || !identical(session, _session)) return Future.value();
+    if (session == null || !identical(session, _session)) {
+      return Future.value();
+    }
+
     session._mutation++;
+
+    final extraKeys = id == null
+        ? <String>[]
+        : [
+            '${session._prefix}solicitud:$id',
+            '${session._prefix}historial:$id',
+            '${session._prefix}evidencias:$id',
+          ];
+
     return _removeMatching(
       '${session._prefix}solicitudes:',
-      extraKey: id == null ? null : '${session._prefix}solicitud:$id',
+      extraKeys: extraKeys,
     );
   }
 
-  Future<void> _removeMatching(String prefix, {String? extraKey}) {
+  Future<void> _removeMatching(
+    String prefix, {
+    String? extraKey,
+    List<String> extraKeys = const [],
+  }) {
     return _enqueue((preferences) async {
       for (final key in preferences.getKeys()) {
-        if (key.startsWith(prefix) || key == extraKey) {
+        if (key.startsWith(prefix) ||
+            key == extraKey ||
+            extraKeys.contains(key)) {
           await preferences.remove(key);
         }
       }
@@ -160,8 +178,19 @@ class CacheService {
       keys.sort();
       return 'solicitudes:${jsonEncode({for (final key in keys) key: query![key]})}';
     }
-    final detail = RegExp(r'^/solicitudes/([1-9][0-9]*)$').firstMatch(path);
-    return detail == null ? null : 'solicitud:${detail[1]}';
+    final detail = RegExp(
+      r'^/solicitudes/([1-9][0-9]*)(/historial|/evidencias)?$',
+    ).firstMatch(path);
+
+    if (detail == null) return null;
+
+    final id = detail[1];
+    final recurso = detail[2];
+
+    if (recurso == '/historial') return 'historial:$id';
+    if (recurso == '/evidencias') return 'evidencias:$id';
+
+    return 'solicitud:$id';
   }
 
   static bool _valid(String resource, Usuario user, Object? data) {
@@ -172,9 +201,55 @@ class CacheService {
                 item is Map && _id(item['id']) && item['nombre'] is String,
           );
     }
+
     if (resource.startsWith('solicitudes:')) {
       return data is List && data.every((item) => _solicitud(item, user));
     }
+
+    if (resource.startsWith('evidencias:')) {
+      final solicitudId = int.tryParse(resource.split(':').last);
+
+      return solicitudId != null &&
+          data is List &&
+          data.every(
+            (item) =>
+                item is Map &&
+                _id(item['id']) &&
+                item['solicitud_id'] == solicitudId &&
+                _id(item['usuario_id']) &&
+                item['url'] is String &&
+                (item['fecha_subida'] == null ||
+                    DateTime.tryParse(item['fecha_subida'].toString()) != null),
+          );
+    }
+
+    if (resource.startsWith('historial:')) {
+      final solicitudId = int.tryParse(resource.split(':').last);
+
+      return solicitudId != null &&
+          data is List &&
+          data.every(
+            (item) =>
+                item is Map &&
+                _id(item['id']) &&
+                item['solicitud_id'] == solicitudId &&
+                _id(item['usuario_id']) &&
+                AccionHistorial.values.any(
+                  (accion) => accion.toJson() == item['accion'],
+                ) &&
+                (item['estado_anterior'] == null ||
+                    EstadoSolicitud.values.any(
+                      (estado) => estado.toJson() == item['estado_anterior'],
+                    )) &&
+                (item['estado_nuevo'] == null ||
+                    EstadoSolicitud.values.any(
+                      (estado) => estado.toJson() == item['estado_nuevo'],
+                    )) &&
+                (item['fecha_cambio'] == null ||
+                    DateTime.tryParse(item['fecha_cambio'].toString()) != null),
+          );
+    }
+
     return data is Map &&
         _solicitud(data, user) &&
         data['id'].toString() == resource.split(':').last;

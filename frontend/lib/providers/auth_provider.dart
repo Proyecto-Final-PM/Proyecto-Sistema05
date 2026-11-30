@@ -35,23 +35,47 @@ class AuthProvider extends ChangeNotifier {
         return;
       }
 
-      final respuesta = await _apiService.get('/auth/me');
-
-      final datosUsuario = Map<String, dynamic>.from(respuesta);
-      final usuario = Usuario.fromJson(datosUsuario);
-
+      // Restaurar primero el usuario guardado localmente.
       final preferences = await SharedPreferences.getInstance();
+      final usuarioGuardado = preferences.getString('usuario');
 
-      await preferences.setString('usuario', jsonEncode(usuario.toJson()));
+      if (usuarioGuardado != null) {
+        try {
+          final datosGuardados = jsonDecode(usuarioGuardado);
 
-      _activarSesion(usuario);
-    } on ApiException catch (e) {
-      if (e.statusCode == 401) {
-        await _limpiarSesion();
+          if (datosGuardados is Map<String, dynamic>) {
+            final usuarioLocal = Usuario.fromJson(datosGuardados);
+
+            if (usuarioLocal.id > 0) {
+              _activarSesion(usuarioLocal);
+            }
+          }
+        } catch (e) {
+          debugPrint('No se pudo restaurar el usuario local: $e');
+        }
+      }
+
+      // Intentar validar la sesión con el servidor.
+      try {
+        final respuesta = await _apiService.get('/auth/me');
+
+        final datosUsuario = Map<String, dynamic>.from(respuesta);
+        final usuario = Usuario.fromJson(datosUsuario);
+
+        await preferences.setString(
+          'usuario',
+          jsonEncode(usuario.toJson()),
+        );
+
+        _activarSesion(usuario);
+      } on ApiException catch (e) {
+        if (e.statusCode == 401) {
+          await _limpiarSesion();
+        }
+        // Si no hay conexión, se conserva la sesión local.
       }
     } catch (e) {
-      // Se conserva el token si ocurre un error inesperado.
-      debugPrint('Error al validar la sesión: $e');
+      debugPrint('Error al inicializar la sesión: $e');
     } finally {
       _isInitializing = false;
       notifyListeners();

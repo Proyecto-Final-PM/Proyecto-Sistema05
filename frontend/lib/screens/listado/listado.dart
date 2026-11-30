@@ -8,6 +8,8 @@ import '../../models/usuario.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
 import '../formulario/formulario.dart';
+import '../../providers/shake_provider.dart';
+import '../../services/shake_detector.dart';
 
 class ListadoScreen extends StatefulWidget {
   const ListadoScreen({super.key});
@@ -19,25 +21,80 @@ class ListadoScreen extends StatefulWidget {
 class _ListadoScreenState extends State<ListadoScreen> {
   final TextEditingController _busquedaController = TextEditingController();
 
+  late final ShakeDetector _shakeDetector;
+  ShakeProvider? _shakeProvider;
+
   @override
   void initState() {
     super.initState();
 
+    _shakeDetector = ShakeDetector(
+      onShake: _actualizarPorSacudida,
+      threshold: 15.0,
+      cooldown: const Duration(seconds: 2),
+    );
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
 
-      final provider = context.read<SolicitudProvider>();
-      provider.cargarSolicitudes();
-      provider.cargarCategorias();
+      final solicitudProvider = context.read<SolicitudProvider>();
+
+      solicitudProvider.cargarSolicitudes();
+      solicitudProvider.cargarCategorias();
+
+      _shakeProvider = context.read<ShakeProvider>();
+
+      _shakeProvider!.addListener(_sincronizarDetector);
+
+      _sincronizarDetector();
     });
   }
 
   @override
   void dispose() {
+    _shakeProvider?.removeListener(_sincronizarDetector);
+    _shakeDetector.dispose();
     _busquedaController.dispose();
     super.dispose();
   }
 
+  void _actualizarPorSacudida() {
+    if (!mounted) return;
+
+    final provider = context.read<SolicitudProvider>();
+
+    // Evitar actualizaciones simultáneas.
+    if (provider.cargandoSolicitudes) return;
+
+    ScaffoldMessenger.of(context).hideCurrentSnackBar();
+
+    ScaffoldMessenger.of(context).showSnackBar(
+      const SnackBar(
+        content: Row(
+          children: [
+            Icon(Icons.vibration, color: Colors.white),
+            SizedBox(width: 12),
+            Expanded(
+              child: Text('Sacudida detectada. Actualizando solicitudes...'),
+            ),
+          ],
+        ),
+        duration: Duration(seconds: 2),
+      ),
+    );
+
+    provider.cargarSolicitudes();
+  }
+
+  void _sincronizarDetector() {
+    if (!mounted || _shakeProvider == null) return;
+
+    if (_shakeProvider!.activado) {
+      _shakeDetector.iniciar();
+    } else {
+      _shakeDetector.detener();
+    }
+  }
   @override
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;

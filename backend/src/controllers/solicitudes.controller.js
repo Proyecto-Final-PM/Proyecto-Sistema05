@@ -56,14 +56,16 @@ async function crear(req, res, next) {
 // Listar solicitudes con filtros y búsqueda.
 async function listar(req, res, next) {
     try {
-        const respuestaValidacion = validarPeticion(req, res, 'Los filtros proporcionados no son válidos' );
+        const respuestaValidacion = validarPeticion(req, res, 'Los filtros proporcionados no son válidos');
         if (respuestaValidacion) return respuestaValidacion;
 
         const filtros = {
             q: req.query.q,
             estado: req.query.estado,
             categoria_id: req.query.categoria_id,
-            cancelada: req.query.cancelada,
+            cancelada: req.query.cancelada === undefined
+                ? undefined
+                : req.query.cancelada === 'true',
             usuario_id: req.query.usuario_id
         };
 

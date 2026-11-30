@@ -14,6 +14,7 @@ import 'package:frontend/screens/listado/listado.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/solicitud_service.dart';
 import 'package:provider/provider.dart';
+import 'package:frontend/providers/shake_provider.dart';
 
 const papel = Categoria(id: 9, nombre: 'Papel');
 const vidrio = Categoria(id: 23, nombre: 'Vidrio');
@@ -129,8 +130,10 @@ Future<void> abrirListado(
 }) async {
   tester.view.physicalSize = const Size(1200, 1250);
   tester.view.devicePixelRatio = 1;
+
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+
   await tester.pumpWidget(
     MultiProvider(
       providers: [
@@ -144,10 +147,15 @@ Future<void> abrirListado(
         ChangeNotifierProvider(
           create: (_) => SolicitudProvider(solicitudService: servicio),
         ),
+
+        // Corrección: registrar ShakeProvider
+        // para las pruebas de ListadoScreen.
+        ChangeNotifierProvider<ShakeProvider>(create: (_) => ShakeProvider()),
       ],
       child: MaterialApp(home: inicio, routes: AppRoutes.routes),
     ),
   );
+
   await tester.pumpAndSettle();
 }
 

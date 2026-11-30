@@ -8,10 +8,43 @@ import '../models/solicitud.dart';
 import 'api_service.dart';
 
 class SolicitudService {
-  final ApiService _apiService = ApiService();
+  final ApiService _apiService;
+
+  // ISSUE #40: Permite inyectar ApiService para realizar pruebas.
+  SolicitudService({ApiService? apiService})
+    : _apiService = apiService ?? ApiService();
+
+  // ISSUE #40: Convierte los datos conservando los metadatos.
+  ResultadoConsulta<T> _convertirResultado<T>(
+    ResultadoConsulta<dynamic> resultado,
+    T datos,
+  ) {
+    return ResultadoConsulta<T>(
+      datos: datos,
+      desdeCache: resultado.desdeCache,
+      fechaActualizacion: resultado.fechaActualizacion,
+    );
+  }
 
   // Listar solicitudes con búsqueda y filtros.
   Future<List<Solicitud>> listarSolicitudes({
+    String? busqueda,
+    String? estado,
+    int? categoriaId,
+    bool? cancelada,
+  }) async {
+    final resultado = await listarSolicitudesConMetadatos(
+      busqueda: busqueda,
+      estado: estado,
+      categoriaId: categoriaId,
+      cancelada: cancelada,
+    );
+
+    return resultado.datos;
+  }
+
+  // ISSUE #40: Listado con origen y fecha de actualización.
+  Future<ResultadoConsulta<List<Solicitud>>> listarSolicitudesConMetadatos({
     String? busqueda,
     String? estado,
     int? categoriaId,
@@ -35,22 +68,22 @@ class SolicitudService {
       parametros['cancelada'] = cancelada;
     }
 
-    final respuesta = await _apiService.get(
+    final resultado = await _apiService.getConMetadatos(
       '/solicitudes',
       queryParameters: parametros.isEmpty ? null : parametros,
     );
+
+    final respuesta = resultado.datos;
 
     if (respuesta is! List) {
       throw ApiException('La respuesta de solicitudes no es válida.');
     }
 
-    return respuesta
-        .map(
-          (json) => Solicitud.fromJson(
-            Map<String, dynamic>.from(json),
-          ),
-        )
+    final solicitudes = respuesta
+        .map((json) => Solicitud.fromJson(Map<String, dynamic>.from(json)))
         .toList();
+
+    return _convertirResultado(resultado, solicitudes);
   }
 
   // Crear una nueva solicitud.
@@ -85,7 +118,7 @@ class SolicitudService {
     throw ApiException('No se pudo crear la solicitud.');
   }
 
-  // Actualizar una solicitud existente (PUT /api/solicitudes/:id).
+  // Actualizar una solicitud existente.
   Future<Solicitud> actualizarSolicitud({
     required int id,
     required int categoriaId,
@@ -120,34 +153,58 @@ class SolicitudService {
 
   // Obtener el detalle de una solicitud.
   Future<Solicitud> obtenerSolicitud(int id) async {
-    final respuesta = await _apiService.get('/solicitudes/$id');
+    final resultado = await obtenerSolicitudConMetadatos(id);
+
+    return resultado.datos;
+  }
+
+  // ISSUE #40: Detalle con origen y fecha de actualización.
+  Future<ResultadoConsulta<Solicitud>> obtenerSolicitudConMetadatos(
+    int id,
+  ) async {
+    final resultado = await _apiService.getConMetadatos('/solicitudes/$id');
+
+    final respuesta = resultado.datos;
 
     if (respuesta is! Map) {
       throw ApiException('La respuesta de la solicitud no es válida.');
     }
 
-    return Solicitud.fromJson(
-      Map<String, dynamic>.from(respuesta),
-    );
+    final solicitud = Solicitud.fromJson(Map<String, dynamic>.from(respuesta));
+
+    if (solicitud.id != id) {
+      throw ApiException('La solicitud recibida no corresponde al ID.');
+    }
+
+    return _convertirResultado(resultado, solicitud);
   }
 
   // Obtener el historial de una solicitud.
   Future<List<Historial>> listarHistorial(int solicitudId) async {
-    final respuesta = await _apiService.get(
+    final resultado = await listarHistorialConMetadatos(solicitudId);
+
+    return resultado.datos;
+  }
+
+  // ISSUE #40: Historial con metadatos de caché.
+  Future<ResultadoConsulta<List<Historial>>> listarHistorialConMetadatos(
+    int solicitudId,
+  ) async {
+    final resultado = await _apiService.getConMetadatos(
       '/solicitudes/$solicitudId/historial',
     );
+
+    final respuesta = resultado.datos;
 
     if (respuesta is! List) {
       throw ApiException('La respuesta del historial no es válida.');
     }
 
-    return respuesta
-        .map(
-          (json) => Historial.fromJson(
-            Map<String, dynamic>.from(json),
-          ),
-        )
+    final historial = respuesta
+        .map((json) => Historial.fromJson(Map<String, dynamic>.from(json)))
         .toList();
+
+    return _convertirResultado(resultado, historial);
   }
 
   // Cancelar una solicitud.
@@ -157,38 +214,55 @@ class SolicitudService {
 
   // Obtener categorías disponibles.
   Future<List<Categoria>> listarCategorias() async {
-    final respuesta = await _apiService.get('/categorias');
+    final resultado = await listarCategoriasConMetadatos();
+
+    return resultado.datos;
+  }
+
+  // ISSUE #40: Categorías con metadatos de caché.
+  Future<ResultadoConsulta<List<Categoria>>>
+  listarCategoriasConMetadatos() async {
+    final resultado = await _apiService.getConMetadatos('/categorias');
+
+    final respuesta = resultado.datos;
 
     if (respuesta is! List) {
       throw ApiException('La respuesta de categorías no es válida.');
     }
 
-    return respuesta
-        .map(
-          (json) => Categoria.fromJson(
-            Map<String, dynamic>.from(json),
-          ),
-        )
+    final categorias = respuesta
+        .map((json) => Categoria.fromJson(Map<String, dynamic>.from(json)))
         .toList();
+
+    return _convertirResultado(resultado, categorias);
   }
 
   // Obtener evidencias de una solicitud.
   Future<List<Evidencia>> listarEvidencias(int solicitudId) async {
-    final respuesta = await _apiService.get(
+    final resultado = await listarEvidenciasConMetadatos(solicitudId);
+
+    return resultado.datos;
+  }
+
+  // ISSUE #40: Evidencias con metadatos de caché.
+  Future<ResultadoConsulta<List<Evidencia>>> listarEvidenciasConMetadatos(
+    int solicitudId,
+  ) async {
+    final resultado = await _apiService.getConMetadatos(
       '/solicitudes/$solicitudId/evidencias',
     );
+
+    final respuesta = resultado.datos;
 
     if (respuesta is! List) {
       throw ApiException('La respuesta de evidencias no es válida.');
     }
 
-    return respuesta
-        .map(
-          (json) => Evidencia.fromJson(
-            Map<String, dynamic>.from(json),
-          ),
-        )
+    final evidencias = respuesta
+        .map((json) => Evidencia.fromJson(Map<String, dynamic>.from(json)))
         .toList();
+
+    return _convertirResultado(resultado, evidencias);
   }
 
   // Construir la URL completa de una evidencia.
@@ -206,8 +280,6 @@ class SolicitudService {
       throw ApiException('No hay una sesión autenticada.');
     }
 
-    return {
-      'Authorization': 'Bearer $token',
-    };
+    return {'Authorization': 'Bearer $token'};
   }
 }

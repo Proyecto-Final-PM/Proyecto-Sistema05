@@ -286,11 +286,29 @@ void main() {
   test('una respuesta pendiente no escribe después de cerrar sesión', () async {
     final response = Completer<({int status, Object? data})>();
     final api = _api(cache, (_) => response.future);
+
     final oldRequest = api.get(_list);
+
+    // ISSUE #40: La consulta anterior debe rechazarse
+    // cuando la sesión cambia durante su ejecución.
+    final comprobacion = expectLater(
+      oldRequest,
+      throwsA(
+        isA<ApiException>().having(
+          (error) => error.message,
+          'message',
+          'La sesión cambió durante la consulta.',
+        ),
+      ),
+    );
+
     await cache.endSession();
     cache.startSession(_user);
+
     response.complete((status: 200, data: [_solicitud()]));
-    await oldRequest;
+
+    await comprobacion;
+    // Comprobar que la respuesta anterior no recreó la caché.
     expect(await cache.read(_list), isNull);
   });
 

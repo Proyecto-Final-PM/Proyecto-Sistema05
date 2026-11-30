@@ -1,7 +1,9 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../../models/evidencia.dart';
 import '../../models/enums.dart';
+import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
 
 class DetalleScreen extends StatefulWidget {
@@ -15,16 +17,23 @@ class _DetalleScreenState extends State<DetalleScreen> {
   int? _solicitudId;
   bool _iniciado = false;
 
+  // ISSUE #40: Evitar mostrar información de una
+  // solicitud anterior antes de iniciar la consulta.
+  bool _consultaIniciada = false;
+
+  Future<Map<String, String>>? _headersEvidencia;
+
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
 
     if (_iniciado) return;
+
     _iniciado = true;
 
     final argumento = ModalRoute.of(context)?.settings.arguments;
 
-    if (argumento is int) {
+    if (argumento is int && argumento > 0) {
       _solicitudId = argumento;
 
       WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -32,21 +41,42 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
         final provider = context.read<SolicitudProvider>();
 
-        provider.cargarDetalle(argumento);
-        provider.cargarEvidencias(argumento);
-        provider.cargarHistorial(argumento);
-
-        if (provider.categorias.isEmpty) {
-          provider.cargarCategorias();
-        }
+        _actualizarDetalle(provider);
       });
     }
   }
 
-  String _nombreCategoria(
-    SolicitudProvider provider,
-    int categoriaId,
-  ) {
+  // ISSUE #40: Consultar nuevamente todos los recursos.
+  Future<void> _actualizarDetalle(SolicitudProvider provider) async {
+    final id = _solicitudId;
+
+    if (!mounted || id == null) return;
+
+    setState(() {
+      _consultaIniciada = true;
+      _headersEvidencia = null;
+    });
+
+    await Future.wait([
+      provider.reintentarDetalle(id),
+      provider.cargarCategorias(),
+    ]);
+  }
+
+  // ISSUE #40: Reintentar únicamente las evidencias.
+  Future<void> _actualizarEvidencias(SolicitudProvider provider) async {
+    final id = _solicitudId;
+
+    if (!mounted || id == null) return;
+
+    setState(() {
+      _headersEvidencia = null;
+    });
+
+    await provider.cargarEvidencias(id);
+  }
+
+  String _nombreCategoria(SolicitudProvider provider, int categoriaId) {
     for (final categoria in provider.categorias) {
       if (categoria.id == categoriaId) {
         return categoria.nombre;
@@ -59,12 +89,18 @@ class _DetalleScreenState extends State<DetalleScreen> {
   String _formatearFecha(DateTime? fecha) {
     if (fecha == null) return 'No disponible';
 
-    final dia = fecha.day.toString().padLeft(2, '0');
-    final mes = fecha.month.toString().padLeft(2, '0');
-    final anio = fecha.year;
+    // ISSUE #40: Mostrar las fechas en hora local.
+    final local = fecha.toLocal();
 
-    final hora = fecha.hour.toString().padLeft(2, '0');
-    final minuto = fecha.minute.toString().padLeft(2, '0');
+    final dia = local.day.toString().padLeft(2, '0');
+
+    final mes = local.month.toString().padLeft(2, '0');
+
+    final anio = local.year;
+
+    final hora = local.hour.toString().padLeft(2, '0');
+
+    final minuto = local.minute.toString().padLeft(2, '0');
 
     return '$dia/$mes/$anio $hora:$minuto';
   }
@@ -73,10 +109,13 @@ class _DetalleScreenState extends State<DetalleScreen> {
     switch (estado) {
       case EstadoSolicitud.solicitada:
         return Colors.orange;
+
       case EstadoSolicitud.aceptada:
         return Colors.blue;
+
       case EstadoSolicitud.enRecoleccion:
         return Colors.deepPurple;
+
       case EstadoSolicitud.finalizada:
         return Colors.green;
     }
@@ -86,13 +125,137 @@ class _DetalleScreenState extends State<DetalleScreen> {
     switch (accion) {
       case AccionHistorial.creacion:
         return 'Solicitud creada';
+
       case AccionHistorial.modificacion:
         return 'Solicitud modificada';
+
       case AccionHistorial.cambioEstado:
         return 'Cambio de estado';
+
       case AccionHistorial.cancelacion:
         return 'Solicitud cancelada';
     }
+  }
+
+  // ISSUE #40: Aviso reutilizable de modo sin conexión.
+  Widget _construirAvisoSinConexion({
+    required String recurso,
+    required EstadoConsulta estado,
+    required VoidCallback reintentar,
+    required bool cargando,
+  }) {
+    if (!estado.sinConexion) {
+      return const SizedBox.shrink();
+    }
+
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colores.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.wifi_off,
+                size: 22,
+                color: colores.onTertiaryContainer,
+              ),
+
+              const SizedBox(width: 8),
+
+              Expanded(
+                child: Text(
+                  'Modo sin conexión: $recurso',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onTertiaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            estado.desdeCache
+                ? 'Estás visualizando información almacenada '
+                      'en este dispositivo.'
+                : estado.sinDatosEnCache
+                ? 'No existe información almacenada '
+                      'para esta consulta.'
+                : 'No se pudo conectar con el servidor.',
+            style: TextStyle(color: colores.onTertiaryContainer),
+          ),
+
+          if (estado.fechaActualizacion != null) ...[
+            const SizedBox(height: 6),
+
+            Text(
+              'Última actualización: '
+              '${_formatearFecha(estado.fechaActualizacion)}',
+              style: TextStyle(
+                fontSize: 12,
+                color: colores.onTertiaryContainer,
+              ),
+            ),
+          ],
+
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: cargando ? null : reintentar,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar conexión'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ISSUE #40: Mostrar errores HTTP de forma
+  // independiente a los errores de conexión.
+  Widget _construirError({
+    required String mensaje,
+    required VoidCallback reintentar,
+    bool cargando = false,
+  }) {
+    final colores = Theme.of(context).colorScheme;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(Icons.error_outline, color: colores.error),
+
+            const SizedBox(width: 8),
+
+            Expanded(
+              child: Text(mensaje, style: TextStyle(color: colores.error)),
+            ),
+          ],
+        ),
+
+        const SizedBox(height: 8),
+
+        TextButton.icon(
+          onPressed: cargando ? null : reintentar,
+          icon: const Icon(Icons.refresh),
+          label: const Text('Reintentar'),
+        ),
+      ],
+    );
   }
 
   Future<void> _confirmarCancelacion(
@@ -111,6 +274,7 @@ class _DetalleScreenState extends State<DetalleScreen> {
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Volver'),
           ),
+
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
@@ -125,6 +289,22 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
     if (confirmar != true || !mounted) return;
 
+    final solicitud = provider.solicitudSeleccionada;
+    final usuario = this.context.read<AuthProvider>().usuario;
+
+    // Comprobar nuevamente que la solicitud y la
+    // cuenta siguen siendo válidas.
+    if (solicitud == null ||
+        solicitud.id != _solicitudId ||
+        usuario == null ||
+        usuario.rol != RolUsuario.usuario ||
+        solicitud.usuarioId != usuario.id ||
+        solicitud.estado != EstadoSolicitud.solicitada ||
+        solicitud.cancelada ||
+        provider.cancelando) {
+      return;
+    }
+
     final scaffoldMessenger = ScaffoldMessenger.of(this.context);
 
     final resultado = await provider.cancelarSolicitud(_solicitudId!);
@@ -137,22 +317,26 @@ class _DetalleScreenState extends State<DetalleScreen> {
           resultado
               ? 'Solicitud cancelada correctamente.'
               : provider.errorCancelacion ??
-                  'No se pudo cancelar la solicitud.',
+                    'No se pudo cancelar la solicitud.',
         ),
       ),
     );
   }
 
   Widget _dato(String titulo, String valor, {IconData? icono}) {
+    final colores = Theme.of(context).colorScheme;
+
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 9),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           if (icono != null) ...[
-            Icon(icono, size: 21, color: Colors.grey.shade700),
+            Icon(icono, size: 21, color: colores.onSurfaceVariant),
+
             const SizedBox(width: 12),
           ],
+
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
@@ -161,10 +345,12 @@ class _DetalleScreenState extends State<DetalleScreen> {
                   titulo,
                   style: TextStyle(
                     fontSize: 13,
-                    color: Colors.grey.shade600,
+                    color: colores.onSurfaceVariant,
                   ),
                 ),
+
                 const SizedBox(height: 4),
+
                 Text(
                   valor.isEmpty ? 'No disponible' : valor,
                   style: const TextStyle(
@@ -180,9 +366,73 @@ class _DetalleScreenState extends State<DetalleScreen> {
     );
   }
 
-  Widget _construirEvidencias(
-    SolicitudProvider provider,
-  ) {
+  // ISSUE #40: Marcador de fotografía no disponible.
+  Widget _imagenNoDisponible({required bool sinConexion}) {
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: 220,
+      height: 160,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colores.surfaceContainerHighest,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        mainAxisAlignment: MainAxisAlignment.center,
+        children: [
+          Icon(
+            sinConexion
+                ? Icons.cloud_off_outlined
+                : Icons.broken_image_outlined,
+            size: 36,
+            color: colores.onSurfaceVariant,
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            sinConexion
+                ? 'Imagen no disponible sin conexión'
+                : 'No se pudo cargar la imagen',
+            textAlign: TextAlign.center,
+            style: TextStyle(color: colores.onSurfaceVariant),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ISSUE #40: Mostrar metadatos de una evidencia
+  // independientemente de su archivo de imagen.
+  Widget _construirTarjetaEvidencia(Evidencia evidencia, Widget imagen) {
+    return SizedBox(
+      width: 220,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ClipRRect(borderRadius: BorderRadius.circular(12), child: imagen),
+
+          const SizedBox(height: 6),
+
+          Text(
+            'Evidencia #${evidencia.id}',
+            style: const TextStyle(fontWeight: FontWeight.w500),
+          ),
+
+          Text(
+            _formatearFecha(evidencia.fechaSubida),
+            style: TextStyle(
+              fontSize: 12,
+              color: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirEvidencias(SolicitudProvider provider) {
     if (provider.cargandoEvidencias) {
       return const Center(
         child: Padding(
@@ -192,19 +442,62 @@ class _DetalleScreenState extends State<DetalleScreen> {
       );
     }
 
-    if (provider.errorEvidencias != null) {
-      return Text(
-        'No se pudieron cargar las evidencias: ${provider.errorEvidencias}',
-        style: const TextStyle(color: Colors.red),
-      );
-    }
+    final estado = provider.estadoEvidencias;
 
-    if (provider.evidencias.isEmpty) {
-      return const Text('Esta solicitud no tiene evidencias adjuntas.');
-    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ISSUE #40: Aviso independiente de evidencias.
+        _construirAvisoSinConexion(
+          recurso: 'Evidencias',
+          estado: estado,
+          cargando: provider.cargandoEvidencias,
+          reintentar: () => _actualizarEvidencias(provider),
+        ),
+
+        if (provider.errorEvidencias != null) ...[
+          if (!estado.sinConexion)
+            _construirError(
+              mensaje:
+                  'No se pudieron cargar las evidencias: '
+                  '${provider.errorEvidencias}',
+              reintentar: () => _actualizarEvidencias(provider),
+            ),
+        ] else if (provider.evidencias.isEmpty)
+          const Text('Esta solicitud no tiene evidencias adjuntas.')
+        else if (estado.desdeCache) ...[
+          // ISSUE #40: La caché contiene metadatos,
+          // no archivos de imagen.
+          const Text(
+            'La información de las evidencias está almacenada, '
+            'pero las fotografías requieren conexión con el servidor.',
+          ),
+
+          const SizedBox(height: 12),
+
+          Wrap(
+            spacing: 12,
+            runSpacing: 12,
+            children: provider.evidencias.map((evidencia) {
+              return _construirTarjetaEvidencia(
+                evidencia,
+                _imagenNoDisponible(sinConexion: true),
+              );
+            }).toList(),
+          ),
+        ] else
+          _construirImagenesEnLinea(provider),
+      ],
+    );
+  }
+
+  Widget _construirImagenesEnLinea(SolicitudProvider provider) {
+    // ISSUE #40: Evitar crear un Future nuevo
+    // cada vez que se reconstruye la pantalla.
+    _headersEvidencia ??= provider.obtenerHeadersEvidencia();
 
     return FutureBuilder<Map<String, String>>(
-      future: provider.obtenerHeadersEvidencia(),
+      future: _headersEvidencia,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Center(
@@ -216,9 +509,11 @@ class _DetalleScreenState extends State<DetalleScreen> {
         }
 
         if (snapshot.hasError || !snapshot.hasData) {
-          return const Text(
-            'No se pudieron obtener las credenciales para mostrar las imágenes.',
-            style: TextStyle(color: Colors.red),
+          return _construirError(
+            mensaje:
+                'No se pudieron obtener las credenciales '
+                'para mostrar las imágenes.',
+            reintentar: () => _actualizarEvidencias(provider),
           );
         }
 
@@ -230,49 +525,17 @@ class _DetalleScreenState extends State<DetalleScreen> {
           children: provider.evidencias.map((Evidencia evidencia) {
             final url = provider.obtenerUrlEvidencia(evidencia);
 
-            return SizedBox(
-              width: 220,
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  ClipRRect(
-                    borderRadius: BorderRadius.circular(12),
-                    child: Image.network(
-                      url,
-                      headers: headers,
-                      width: 220,
-                      height: 160,
-                      fit: BoxFit.cover,
-                      errorBuilder: (context, error, stackTrace) {
-                        return Container(
-                          width: 220,
-                          height: 160,
-                          color: Colors.grey.shade200,
-                          child: const Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(Icons.broken_image, size: 36),
-                              SizedBox(height: 8),
-                              Text('No se pudo cargar la imagen'),
-                            ],
-                          ),
-                        );
-                      },
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    'Evidencia #${evidencia.id}',
-                    style: const TextStyle(fontWeight: FontWeight.w500),
-                  ),
-                  Text(
-                    _formatearFecha(evidencia.fechaSubida),
-                    style: TextStyle(
-                      fontSize: 12,
-                      color: Colors.grey.shade600,
-                    ),
-                  ),
-                ],
+            return _construirTarjetaEvidencia(
+              evidencia,
+              Image.network(
+                url,
+                headers: headers,
+                width: 220,
+                height: 160,
+                fit: BoxFit.cover,
+                errorBuilder: (context, error, stackTrace) {
+                  return _imagenNoDisponible(sinConexion: false);
+                },
               ),
             );
           }).toList(),
@@ -291,89 +554,160 @@ class _DetalleScreenState extends State<DetalleScreen> {
       );
     }
 
-    if (provider.errorHistorial != null) {
-      return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'No se pudo cargar el historial: ${provider.errorHistorial}',
-            style: const TextStyle(color: Colors.red),
-          ),
-          const SizedBox(height: 8),
-          TextButton.icon(
-            onPressed: () => provider.cargarHistorial(_solicitudId!),
-            icon: const Icon(Icons.refresh),
-            label: const Text('Reintentar'),
-          ),
-        ],
-      );
-    }
-
-    if (provider.historial.isEmpty) {
-      return const Text(
-        'Esta solicitud todavía no tiene movimientos registrados.',
-      );
-    }
+    final estado = provider.estadoHistorial;
 
     return Column(
-      children: provider.historial.map((movimiento) {
-        final estadoAnterior = movimiento.estadoAnterior;
-        final estadoNuevo = movimiento.estadoNuevo;
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        // ISSUE #40: Aviso independiente del historial.
+        _construirAvisoSinConexion(
+          recurso: 'Historial',
+          estado: estado,
+          cargando: provider.cargandoHistorial,
+          reintentar: () => provider.cargarHistorial(_solicitudId!),
+        ),
 
-        final hayCambioEstado = estadoAnterior != null &&
-            estadoNuevo != null &&
-            estadoAnterior != estadoNuevo;
+        if (provider.errorHistorial != null) ...[
+          if (!estado.sinConexion)
+            _construirError(
+              mensaje:
+                  'No se pudo cargar el historial: '
+                  '${provider.errorHistorial}',
+              reintentar: () => provider.cargarHistorial(_solicitudId!),
+            ),
+        ] else if (provider.historial.isEmpty)
+          const Text('Esta solicitud todavía no tiene movimientos registrados.')
+        else
+          ...provider.historial.map((movimiento) {
+            final estadoAnterior = movimiento.estadoAnterior;
 
-        return Padding(
-          padding: const EdgeInsets.only(bottom: 18),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Padding(
-                padding: EdgeInsets.only(top: 3),
-                child: Icon(
-                  Icons.history,
-                  color: Colors.blue,
-                  size: 22,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      _etiquetaAccion(movimiento.accion),
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 15,
-                      ),
-                    ),
-                    if (hayCambioEstado) ...[
-                      const SizedBox(height: 5),
-                      Text(
-                        '${estadoAnterior.etiquetaVisible} → '
-                        '${estadoNuevo.etiquetaVisible}',
-                        style: TextStyle(
-                          color: Colors.grey.shade700,
+            final estadoNuevo = movimiento.estadoNuevo;
+
+            final hayCambioEstado =
+                estadoAnterior != null &&
+                estadoNuevo != null &&
+                estadoAnterior != estadoNuevo;
+
+            return Padding(
+              padding: const EdgeInsets.only(bottom: 18),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.only(top: 3),
+                    child: Icon(Icons.history, color: Colors.blue, size: 22),
+                  ),
+
+                  const SizedBox(width: 12),
+
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          _etiquetaAccion(movimiento.accion),
+                          style: const TextStyle(
+                            fontWeight: FontWeight.bold,
+                            fontSize: 15,
+                          ),
                         ),
-                      ),
-                    ],
-                    const SizedBox(height: 5),
-                    Text(
-                      _formatearFecha(movimiento.fechaCambio),
-                      style: TextStyle(
-                        fontSize: 12,
-                        color: Colors.grey.shade600,
-                      ),
+
+                        if (hayCambioEstado) ...[
+                          const SizedBox(height: 5),
+
+                          Text(
+                            '${estadoAnterior.etiquetaVisible} → '
+                            '${estadoNuevo.etiquetaVisible}',
+                            style: TextStyle(
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .onSurfaceVariant,
+                            ),
+                          ),
+                        ],
+
+                        const SizedBox(height: 5),
+
+                        Text(
+                          _formatearFecha(movimiento.fechaCambio),
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                      ],
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            );
+          }),
+      ],
+    );
+  }
+
+  // ISSUE #40: Mostrar un error de detalle sin
+  // confundir la ausencia de caché con un error HTTP.
+  Widget _construirErrorDetalle(SolicitudProvider provider) {
+    final estado = provider.estadoDetalle;
+    final colores = Theme.of(context).colorScheme;
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 500),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (estado.sinConexion) ...[
+                Icon(
+                  Icons.cloud_off_outlined,
+                  size: 56,
+                  color: colores.primary,
                 ),
+
+                const SizedBox(height: 16),
+
+                _construirAvisoSinConexion(
+                  recurso: 'Detalle de solicitud',
+                  estado: estado,
+                  cargando: provider.cargandoDetalle,
+                  reintentar: () => _actualizarDetalle(provider),
+                ),
+              ] else ...[
+                Icon(Icons.error_outline, size: 48, color: colores.error),
+
+                const SizedBox(height: 12),
+
+                Text(
+                  'No se pudo cargar la solicitud:\n'
+                  '${provider.errorDetalle}',
+                  textAlign: TextAlign.center,
+                ),
+
+                const SizedBox(height: 16),
+
+                ElevatedButton.icon(
+                  onPressed: () => _actualizarDetalle(provider),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar'),
+                ),
+              ],
+
+              const SizedBox(height: 12),
+
+              OutlinedButton.icon(
+                onPressed: () => Navigator.pop(context),
+                icon: const Icon(Icons.arrow_back),
+                label: const Text('Volver al listado'),
               ),
             ],
           ),
-        );
-      }).toList(),
+        ),
+      ),
     );
   }
 
@@ -388,61 +722,57 @@ class _DetalleScreenState extends State<DetalleScreen> {
       );
     }
 
+    final usuario = context.watch<AuthProvider>().usuario;
+
     return Scaffold(
       appBar: AppBar(
         title: Text('Solicitud #$_solicitudId'),
+        actions: [
+          // ISSUE #40: Actualización manual del detalle.
+          Consumer<SolicitudProvider>(
+            builder: (context, provider, child) {
+              final cargando =
+                  provider.cargandoDetalle ||
+                  provider.cargandoEvidencias ||
+                  provider.cargandoHistorial ||
+                  provider.cargandoCategorias;
+
+              return IconButton(
+                tooltip: 'Actualizar',
+                onPressed: cargando ? null : () => _actualizarDetalle(provider),
+                icon: const Icon(Icons.refresh),
+              );
+            },
+          ),
+        ],
       ),
       body: Consumer<SolicitudProvider>(
         builder: (context, provider, child) {
-          if (provider.cargandoDetalle &&
-              provider.solicitudSeleccionada == null) {
+          if (usuario == null) {
             return const Center(
-              child: CircularProgressIndicator(),
+              child: Text('Inicia sesión para consultar la solicitud.'),
             );
           }
 
-          if (provider.errorDetalle != null &&
-              provider.solicitudSeleccionada == null) {
-            return Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const Icon(
-                      Icons.error_outline,
-                      size: 48,
-                      color: Colors.red,
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'No se pudo cargar la solicitud:\n${provider.errorDetalle}',
-                      textAlign: TextAlign.center,
-                    ),
-                    const SizedBox(height: 16),
-                    ElevatedButton(
-                      onPressed: () {
-                        provider.cargarDetalle(_solicitudId!);
-                        provider.cargarEvidencias(_solicitudId!);
-                        provider.cargarHistorial(_solicitudId!);
-                      },
-                      child: const Text('Reintentar'),
-                    ),
-                  ],
-                ),
-              ),
-            );
+          if (!_consultaIniciada || provider.cargandoDetalle) {
+            return const Center(child: CircularProgressIndicator());
+          }
+
+          if (provider.errorDetalle != null) {
+            return _construirErrorDetalle(provider);
           }
 
           final solicitud = provider.solicitudSeleccionada;
 
           if (solicitud == null || solicitud.id != _solicitudId) {
-            return const Center(
-              child: Text('No se encontró la solicitud.'),
-            );
+            return const Center(child: Text('No se encontró la solicitud.'));
           }
 
+          // Mantener las restricciones de propiedad
+          // y estado para cancelar una solicitud.
           final puedeCancelar =
+              usuario.rol == RolUsuario.usuario &&
+              solicitud.usuarioId == usuario.id &&
               solicitud.estado == EstadoSolicitud.solicitada &&
               !solicitud.cancelada;
 
@@ -451,160 +781,206 @@ class _DetalleScreenState extends State<DetalleScreen> {
           return Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 850),
-              child: ListView(
-                padding: const EdgeInsets.all(20),
-                children: [
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              const Expanded(
-                                child: Text(
+              child: RefreshIndicator(
+                // ISSUE #40: Actualizar mediante
+                // desplazamiento hacia abajo.
+                onRefresh: () => _actualizarDetalle(provider),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(20),
+                  children: [
+                    // ISSUE #40: Aviso del detalle.
+                    _construirAvisoSinConexion(
+                      recurso: 'Detalle de solicitud',
+                      estado: provider.estadoDetalle,
+                      cargando: provider.cargandoDetalle,
+                      reintentar: () => _actualizarDetalle(provider),
+                    ),
+
+                    // ISSUE #40: Aviso de categorías.
+                    _construirAvisoSinConexion(
+                      recurso: 'Categorías',
+                      estado: provider.estadoCategorias,
+                      cargando: provider.cargandoCategorias,
+                      reintentar: provider.cargarCategorias,
+                    ),
+
+                    if (provider.errorCategorias != null &&
+                        !provider.estadoCategorias.sinConexion)
+                      _construirError(
+                        mensaje:
+                            'No se pudieron cargar las categorías: '
+                            '${provider.errorCategorias}',
+                        reintentar: provider.cargarCategorias,
+                        cargando: provider.cargandoCategorias,
+                      ),
+
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Wrap(
+                              spacing: 12,
+                              runSpacing: 8,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                const Text(
                                   'Información general',
                                   style: TextStyle(
                                     fontSize: 20,
                                     fontWeight: FontWeight.bold,
                                   ),
                                 ),
-                              ),
-                              Chip(
-                                label: Text(
-                                  solicitud.cancelada
-                                      ? 'Cancelada'
-                                      : solicitud.estado.etiquetaVisible,
-                                  style: const TextStyle(
-                                    color: Colors.white,
+
+                                Chip(
+                                  label: Text(
+                                    solicitud.cancelada
+                                        ? 'Cancelada'
+                                        : solicitud.estado.etiquetaVisible,
+                                    style: const TextStyle(color: Colors.white),
                                   ),
+                                  backgroundColor: solicitud.cancelada
+                                      ? Colors.red
+                                      : colorEstado,
                                 ),
-                                backgroundColor: solicitud.cancelada
-                                    ? Colors.red
-                                    : colorEstado,
+                              ],
+                            ),
+
+                            const Divider(height: 28),
+
+                            _dato(
+                              'Número de solicitud',
+                              '#${solicitud.id}',
+                              icono: Icons.confirmation_number_outlined,
+                            ),
+
+                            _dato(
+                              'Categoría',
+                              _nombreCategoria(provider, solicitud.categoriaId),
+                              icono: Icons.category_outlined,
+                            ),
+
+                            _dato(
+                              'Descripción',
+                              solicitud.descripcion,
+                              icono: Icons.description_outlined,
+                            ),
+
+                            _dato(
+                              'Dirección',
+                              solicitud.direccion,
+                              icono: Icons.location_on_outlined,
+                            ),
+
+                            _dato(
+                              'Fecha de creación',
+                              _formatearFecha(solicitud.fechaCreacion),
+                              icono: Icons.calendar_today_outlined,
+                            ),
+
+                            _dato(
+                              'Cantidad recolectada',
+                              solicitud.cantidadRecolectada == null
+                                  ? 'Sin registrar'
+                                  : '${solicitud.cantidadRecolectada} kg',
+                              icono: Icons.scale_outlined,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Evidencias',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
                               ),
-                            ],
-                          ),
-                          const Divider(height: 28),
-                          _dato(
-                            'Número de solicitud',
-                            '#${solicitud.id}',
-                            icono: Icons.confirmation_number_outlined,
-                          ),
-                          _dato(
-                            'Categoría',
-                            _nombreCategoria(
-                              provider,
-                              solicitud.categoriaId,
                             ),
-                            icono: Icons.category_outlined,
-                          ),
-                          _dato(
-                            'Descripción',
-                            solicitud.descripcion,
-                            icono: Icons.description_outlined,
-                          ),
-                          _dato(
-                            'Dirección',
-                            solicitud.direccion,
-                            icono: Icons.location_on_outlined,
-                          ),
-                          _dato(
-                            'Fecha de creación',
-                            _formatearFecha(solicitud.fechaCreacion),
-                            icono: Icons.calendar_today_outlined,
-                          ),
-                          _dato(
-                            'Cantidad recolectada',
-                            solicitud.cantidadRecolectada == null
-                                ? 'Sin registrar'
-                                : '${solicitud.cantidadRecolectada}',
-                            icono: Icons.scale_outlined,
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Evidencias',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Divider(height: 28),
-                          _construirEvidencias(provider),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  Card(
-                    child: Padding(
-                      padding: const EdgeInsets.all(20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Text(
-                            'Historial de movimientos',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                            ),
-                          ),
-                          const Divider(height: 28),
-                          _construirHistorial(provider),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 20),
-                  if (puedeCancelar)
-                    SizedBox(
-                      height: 48,
-                      child: ElevatedButton.icon(
-                        onPressed: provider.cancelando
-                            ? null
-                            : () => _confirmarCancelacion(
-                                  context,
-                                  provider,
-                                ),
-                        icon: provider.cancelando
-                            ? const SizedBox(
-                                width: 18,
-                                height: 18,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              )
-                            : const Icon(Icons.cancel_outlined),
-                        label: Text(
-                          provider.cancelando
-                              ? 'Cancelando...'
-                              : 'Cancelar solicitud',
-                        ),
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.red,
-                          foregroundColor: Colors.white,
+
+                            const Divider(height: 28),
+
+                            _construirEvidencias(provider),
+                          ],
                         ),
                       ),
                     ),
-                  const SizedBox(height: 12),
-                  OutlinedButton.icon(
-                    onPressed: () => Navigator.pop(context),
-                    icon: const Icon(Icons.arrow_back),
-                    label: const Text('Volver al listado'),
-                  ),
-                  const SizedBox(height: 20),
-                ],
+
+                    const SizedBox(height: 20),
+
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(20),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            const Text(
+                              'Historial de movimientos',
+                              style: TextStyle(
+                                fontSize: 20,
+                                fontWeight: FontWeight.bold,
+                              ),
+                            ),
+
+                            const Divider(height: 28),
+
+                            _construirHistorial(provider),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    const SizedBox(height: 20),
+
+                    if (puedeCancelar)
+                      SizedBox(
+                        height: 48,
+                        child: ElevatedButton.icon(
+                          onPressed: provider.cancelando
+                              ? null
+                              : () => _confirmarCancelacion(context, provider),
+                          icon: provider.cancelando
+                              ? const SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                )
+                              : const Icon(Icons.cancel_outlined),
+                          label: Text(
+                            provider.cancelando
+                                ? 'Cancelando...'
+                                : 'Cancelar solicitud',
+                          ),
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: Colors.red,
+                            foregroundColor: Colors.white,
+                          ),
+                        ),
+                      ),
+
+                    const SizedBox(height: 12),
+
+                    OutlinedButton.icon(
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.arrow_back),
+                      label: const Text('Volver al listado'),
+                    ),
+
+                    const SizedBox(height: 20),
+                  ],
+                ),
               ),
             ),
           );

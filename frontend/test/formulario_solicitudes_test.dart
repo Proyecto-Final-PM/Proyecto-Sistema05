@@ -14,6 +14,7 @@ import 'package:frontend/screens/listado/listado.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/solicitud_service.dart';
 import 'package:provider/provider.dart';
+import 'package:frontend/providers/shake_provider.dart';
 
 const papel = Categoria(id: 9, nombre: 'Papel');
 const vidrio = Categoria(id: 23, nombre: 'Vidrio');
@@ -69,6 +70,41 @@ class ServicioDePrueba extends SolicitudService {
   }) async {
     lecturasListado++;
     return [fila];
+  }
+
+  // ISSUE #40: Simular categorías con metadatos.
+  @override
+  Future<ResultadoConsulta<List<Categoria>>>
+  listarCategoriasConMetadatos() async {
+    final datos = await listarCategorias();
+
+    return ResultadoConsulta<List<Categoria>>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
+  // ISSUE #40: Simular listado con metadatos.
+  @override
+  Future<ResultadoConsulta<List<Solicitud>>> listarSolicitudesConMetadatos({
+    String? busqueda,
+    String? estado,
+    int? categoriaId,
+    bool? cancelada,
+  }) async {
+    final datos = await listarSolicitudes(
+      busqueda: busqueda,
+      estado: estado,
+      categoriaId: categoriaId,
+      cancelada: cancelada,
+    );
+
+    return ResultadoConsulta<List<Solicitud>>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
   }
 
   @override
@@ -129,8 +165,10 @@ Future<void> abrirListado(
 }) async {
   tester.view.physicalSize = const Size(1200, 1250);
   tester.view.devicePixelRatio = 1;
+
   addTearDown(tester.view.resetPhysicalSize);
   addTearDown(tester.view.resetDevicePixelRatio);
+
   await tester.pumpWidget(
     MultiProvider(
       providers: [
@@ -144,10 +182,15 @@ Future<void> abrirListado(
         ChangeNotifierProvider(
           create: (_) => SolicitudProvider(solicitudService: servicio),
         ),
+
+        // Corrección: registrar ShakeProvider
+        // para las pruebas de ListadoScreen.
+        ChangeNotifierProvider<ShakeProvider>(create: (_) => ShakeProvider()),
       ],
       child: MaterialApp(home: inicio, routes: AppRoutes.routes),
     ),
   );
+
   await tester.pumpAndSettle();
 }
 

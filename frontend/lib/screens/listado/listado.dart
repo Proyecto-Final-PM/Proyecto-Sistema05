@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
@@ -659,17 +660,151 @@ class _ListadoScreenState extends State<ListadoScreen> {
     );
   }
 
+  bool _puedeCancelarSolicitud(
+    Solicitud solicitud,
+    Usuario? usuario,
+    SolicitudProvider provider,
+  ) {
+    return usuario != null &&
+        usuario.rol == RolUsuario.usuario &&
+        solicitud.usuarioId == usuario.id &&
+        solicitud.estado == EstadoSolicitud.solicitada &&
+        !solicitud.cancelada &&
+        !provider.cancelando;
+  }
+
+  Future<bool> _confirmarCancelacionTarjeta(
+    Solicitud solicitud,
+    SolicitudProvider provider,
+  ) async {
+    final confirmar = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Cancelar solicitud'),
+        content: const Text(
+          '¿Estás seguro de que deseas cancelar esta solicitud?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext, false),
+            child: const Text('Volver'),
+          ),
+          ElevatedButton(
+            onPressed: () => Navigator.pop(dialogContext, true),
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.red,
+              foregroundColor: Colors.white,
+            ),
+            child: const Text('Cancelar solicitud'),
+          ),
+        ],
+      ),
+    );
+
+    if (confirmar != true || !mounted) return false;
+
+    final usuarioActual = context.read<AuthProvider>().usuario;
+
+    if (!_puedeCancelarSolicitud(solicitud, usuarioActual, provider)) {
+      return false;
+    }
+
+    final messenger = ScaffoldMessenger.of(context);
+    final resultado = await provider.cancelarSolicitud(solicitud.id);
+
+    if (!mounted) return false;
+
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          resultado
+              ? 'Solicitud cancelada correctamente.'
+              : provider.errorCancelacion ??
+                    'No se pudo cancelar la solicitud.',
+        ),
+      ),
+    );
+
+    return resultado;
+  }
+
+  Future<void> _mostrarAccionesSolicitud(
+    Solicitud solicitud,
+    SolicitudProvider provider,
+    Usuario? usuario,
+  ) async {
+    final puedeCancelar = _puedeCancelarSolicitud(solicitud, usuario, provider);
+
+    final accion = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetContext) => SafeArea(
+        child: Wrap(
+          children: [
+            ListTile(
+              leading: const Icon(Icons.visibility_outlined),
+              title: const Text('Ver detalle'),
+              onTap: () => Navigator.pop(sheetContext, 'detalle'),
+            ),
+            if (puedeEditarSolicitud(solicitud, usuario))
+              ListTile(
+                leading: const Icon(Icons.edit_outlined),
+                title: const Text('Editar'),
+                onTap: () => Navigator.pop(sheetContext, 'editar'),
+              ),
+            if (puedeCancelar)
+              ListTile(
+                leading: const Icon(Icons.cancel_outlined, color: Colors.red),
+                title: const Text(
+                  'Cancelar solicitud',
+                  style: TextStyle(color: Colors.red),
+                ),
+                onTap: () => Navigator.pop(sheetContext, 'cancelar'),
+              ),
+          ],
+        ),
+      ),
+    );
+
+    if (!mounted) return;
+
+    switch (accion) {
+      case 'detalle':
+        Navigator.pushNamed(
+          context,
+          AppRoutes.detalle,
+          arguments: solicitud.id,
+        );
+        break;
+      case 'editar':
+        _abrirFormulario(solicitud);
+        break;
+      case 'cancelar':
+        await _confirmarCancelacionTarjeta(solicitud, provider);
+        break;
+    }
+  }
+
+  bool puedeEditarSolicitud(Solicitud solicitud, Usuario? usuario) {
+    return usuario != null &&
+        usuario.rol == RolUsuario.usuario &&
+        solicitud.usuarioId == usuario.id &&
+        solicitud.estado == EstadoSolicitud.solicitada &&
+        !solicitud.cancelada;
+  }
+
   Widget _construirTarjeta(
     Solicitud solicitud,
     SolicitudProvider provider,
     Usuario? usuario,
   ) {
-    final puedeEditar =
-        usuario != null &&
-        usuario.rol == RolUsuario.usuario &&
-        solicitud.usuarioId == usuario.id &&
-        solicitud.estado == EstadoSolicitud.solicitada &&
-        !solicitud.cancelada;
+    final puedeEditar = puedeEditarSolicitud(solicitud, usuario);
+    final puedeCancelar = _puedeCancelarSolicitud(solicitud, usuario, provider);
+
+    final esWebOEscritorio =
+        kIsWeb ||
+        Theme.of(context).platform == TargetPlatform.windows ||
+        Theme.of(context).platform == TargetPlatform.linux ||
+        Theme.of(context).platform == TargetPlatform.macOS;
 
     final categoria = provider.categorias.where(
       (c) => c.id == solicitud.categoriaId,
@@ -679,145 +814,215 @@ class _ListadoScreenState extends State<ListadoScreen> {
         ? categoria.first.nombre
         : 'Categoría #${solicitud.categoriaId}';
 
-    return Card(
-      elevation: 1,
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () {
-          Navigator.pushNamed(
-            context,
-            AppRoutes.detalle,
-            arguments: solicitud.id,
-          );
-        },
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Solicitud #${solicitud.id}',
-                      style: const TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
-
-                  _construirEstado(solicitud),
-                ],
+    return Dismissible(
+      key: ValueKey('solicitud-${solicitud.id}'),
+      direction: puedeCancelar
+          ? DismissDirection.endToStart
+          : DismissDirection.none,
+      confirmDismiss: (_) async {
+        return await _confirmarCancelacionTarjeta(solicitud, provider);
+      },
+      background: Container(
+        alignment: Alignment.centerRight,
+        padding: const EdgeInsets.symmetric(horizontal: 24),
+        decoration: BoxDecoration(
+          color: Colors.red,
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: const Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.delete_outline, color: Colors.white, size: 30),
+            SizedBox(height: 4),
+            Text(
+              'Cancelar',
+              style: TextStyle(
+                color: Colors.white,
+                fontWeight: FontWeight.bold,
               ),
-
-              // ISSUE #40: Identificar también en
-              // cada tarjeta los datos almacenados.
-              if (provider.estadoListado.desdeCache) ...[
-                const SizedBox(height: 8),
+            ),
+          ],
+        ),
+      ),
+      child: Card(
+        elevation: 1,
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onLongPress: () =>
+              _mostrarAccionesSolicitud(solicitud, provider, usuario),
+          onTap: () {
+            Navigator.pushNamed(
+              context,
+              AppRoutes.detalle,
+              arguments: solicitud.id,
+            );
+          },
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
                 Row(
                   children: [
-                    Icon(
-                      Icons.storage_outlined,
-                      size: 16,
-                      color: Theme.of(context).colorScheme.onSurfaceVariant,
-                    ),
-
-                    const SizedBox(width: 6),
-
                     Expanded(
                       child: Text(
-                        'Información almacenada',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        'Solicitud #${solicitud.id}',
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 16,
                         ),
                       ),
                     ),
+                    _construirEstado(solicitud),
                   ],
                 ),
-              ],
 
-              const SizedBox(height: 12),
-
-              Text(
-                nombreCategoria,
-                style: TextStyle(
-                  color: Theme.of(context).colorScheme.primary,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-
-              const SizedBox(height: 6),
-
-              Text(
-                solicitud.descripcion,
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-              ),
-
-              const SizedBox(height: 12),
-
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.location_on_outlined, size: 18),
-
-                  const SizedBox(width: 6),
-
-                  Expanded(
-                    child: Text(
-                      solicitud.direccion,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
+                // ISSUE #40: Identificar también en
+                // cada tarjeta los datos almacenados.
+                if (provider.estadoListado.desdeCache) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      Icon(
+                        Icons.storage_outlined,
+                        size: 16,
+                        color: Theme.of(context).colorScheme.onSurfaceVariant,
+                      ),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          'Información almacenada',
+                          style: TextStyle(
+                            fontSize: 12,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                    ],
                   ),
                 ],
-              ),
 
-              if (solicitud.fechaCreacion != null) ...[
-                const SizedBox(height: 8),
+                const SizedBox(height: 12),
+
+                Text(
+                  nombreCategoria,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.primary,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+
+                const SizedBox(height: 6),
+
+                Text(
+                  solicitud.descripcion,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                ),
+
+                const SizedBox(height: 12),
 
                 Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    const Icon(Icons.calendar_today, size: 16),
-
+                    const Icon(Icons.location_on_outlined, size: 18),
                     const SizedBox(width: 6),
-
-                    Text(_formatearFecha(solicitud.fechaCreacion!)),
-                  ],
-                ),
-              ],
-
-              const SizedBox(height: 12),
-
-              Align(
-                alignment: Alignment.centerRight,
-                child: Wrap(
-                  alignment: WrapAlignment.end,
-                  children: [
-                    if (puedeEditar)
-                      TextButton.icon(
-                        onPressed: () => _abrirFormulario(solicitud),
-                        icon: const Icon(Icons.edit_outlined),
-                        label: const Text('Editar'),
+                    Expanded(
+                      child: Text(
+                        solicitud.direccion,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
                       ),
-
-                    TextButton.icon(
-                      onPressed: () {
-                        Navigator.pushNamed(
-                          context,
-                          AppRoutes.detalle,
-                          arguments: solicitud.id,
-                        );
-                      },
-                      icon: const Icon(Icons.visibility_outlined),
-                      label: const Text('Ver detalle'),
                     ),
                   ],
                 ),
-              ),
-            ],
+                if (solicitud.fechaCreacion != null) ...[
+                  const SizedBox(height: 8),
+                  Row(
+                    children: [
+                      const Icon(Icons.calendar_today, size: 16),
+                      const SizedBox(width: 6),
+                      Text(_formatearFecha(solicitud.fechaCreacion!)),
+                    ],
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Align(
+                  alignment: Alignment.centerRight,
+                  child: Wrap(
+                    alignment: WrapAlignment.end,
+                    children: [
+                      if (puedeEditar)
+                        TextButton.icon(
+                          onPressed: () => _abrirFormulario(solicitud),
+                          icon: const Icon(Icons.edit_outlined),
+                          label: const Text('Editar'),
+                        ),
+                      TextButton.icon(
+                        onPressed: () {
+                          Navigator.pushNamed(
+                            context,
+                            AppRoutes.detalle,
+                            arguments: solicitud.id,
+                          );
+                        },
+                        icon: const Icon(Icons.visibility_outlined),
+                        label: const Text('Ver detalle'),
+                      ),
+
+                      if (esWebOEscritorio)
+                        PopupMenuButton<String>(
+                          tooltip: 'Más acciones',
+                          icon: const Icon(Icons.more_vert),
+                          onSelected: (accion) async {
+                            switch (accion) {
+                              case 'detalle':
+                                Navigator.pushNamed(
+                                  context,
+                                  AppRoutes.detalle,
+                                  arguments: solicitud.id,
+                                );
+                                break;
+
+                              case 'editar':
+                                _abrirFormulario(solicitud);
+                                break;
+
+                              case 'cancelar':
+                                await _confirmarCancelacionTarjeta(
+                                  solicitud,
+                                  provider,
+                                );
+                                break;
+                            }
+                          },
+                          itemBuilder: (context) => [
+                            const PopupMenuItem(
+                              value: 'detalle',
+                              child: Text('Ver detalle'),
+                            ),
+                            if (puedeEditar)
+                              const PopupMenuItem(
+                                value: 'editar',
+                                child: Text('Editar'),
+                              ),
+                            if (puedeCancelar)
+                              const PopupMenuItem(
+                                value: 'cancelar',
+                                child: Text(
+                                  'Cancelar solicitud',
+                                  style: TextStyle(color: Colors.red),
+                                ),
+                              ),
+                          ],
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
           ),
         ),
       ),

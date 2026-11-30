@@ -5,6 +5,7 @@ import '../../core/app_routes.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
+import '../../providers/shake_provider.dart';
 
 class PerfilScreen extends StatelessWidget {
   const PerfilScreen({super.key});
@@ -13,6 +14,7 @@ class PerfilScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;
     final themeProvider = context.watch<ThemeProvider>();
+    final shakeProvider = context.watch<ShakeProvider>();
 
     if (usuario == null) {
       return const Scaffold(
@@ -116,9 +118,23 @@ class PerfilScreen extends StatelessWidget {
                   },
                 ),
               ),
-
+              const SizedBox(height: 12),
+              Card(
+                child: SwitchListTile(
+                  secondary: const Icon(Icons.vibration),
+                  title: const Text('Sacudir para actualizar'),
+                  subtitle: Text(
+                    shakeProvider.activado
+                        ? 'Activado: sacude el teléfono en el listado'
+                        : 'Desactivado',
+                  ),
+                  value: shakeProvider.activado,
+                  onChanged: (value) {
+                    shakeProvider.cambiarEstado(value);
+                  },
+                ),
+              ),
               const SizedBox(height: 24),
-
               OutlinedButton.icon(
                 onPressed: () {
                   Navigator.pushNamedAndRemoveUntil(

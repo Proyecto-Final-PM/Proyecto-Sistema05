@@ -100,18 +100,39 @@ class ApiService {
         await _invalidateAfterMutation(session, method, endpoint);
       }
       return response.data;
-    } on DioException catch (e) {
-      final onSessionExpired = _onSessionExpired;
-      if (e.response?.statusCode == 401 &&
-          endpoint != '/auth/login' &&
-          endpoint != '/auth/registro' &&
-          session != null &&
-          identical(session, cache.session) &&
-          onSessionExpired != null) {
-        await onSessionExpired();
+      } on DioException catch (e) {
+        final onSessionExpired = _onSessionExpired;
+
+        if (e.response?.statusCode == 401 &&
+            endpoint != '/auth/login' &&
+            endpoint != '/auth/registro' &&
+            session != null &&
+            identical(session, cache.session) &&
+            onSessionExpired != null) {
+          await onSessionExpired();
+        }
+
+        // Si falla una consulta GET por problemas de conexión,
+        // intentar recuperar la información desde la caché local.
+        final esErrorDeConexion =
+            e.type == DioExceptionType.connectionError ||
+            e.type == DioExceptionType.connectionTimeout ||
+            e.type == DioExceptionType.receiveTimeout ||
+            e.type == DioExceptionType.sendTimeout;
+
+        if (method == 'GET' && read != null && esErrorDeConexion) {
+          final cached = await cache.read(
+            endpoint,
+            query: queryParameters,
+          );
+
+          if (cached != null) {
+            return cached.data;
+          }
+        }
+
+        throw ApiException.fromDio(e);
       }
-      throw ApiException.fromDio(e);
-    }
   }
 
   Future<void> _invalidateAfterMutation(

@@ -7,6 +7,7 @@ import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
 import 'screens/auth/auth_gate.dart';
 import 'providers/solicitud_provider.dart';
+import 'providers/shake_provider.dart';
 
 void main() {
   runApp(
@@ -20,6 +21,9 @@ void main() {
         ),
         ChangeNotifierProvider(
           create: (context) => SolicitudProvider(),
+        ),
+        ChangeNotifierProvider(
+          create: (context) => ShakeProvider()..inicializar(),
         ),
       ],
       child: const MyApp(),

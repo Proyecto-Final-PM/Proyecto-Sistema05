@@ -5,6 +5,20 @@ import '../core/api_config.dart';
 import '../models/usuario.dart';
 import 'cache_service.dart';
 
+// ISSUE #40: Resultado de una consulta con información
+// sobre el origen de los datos y su fecha de actualización.
+class ResultadoConsulta<T> {
+  final T datos;
+  final bool desdeCache;
+  final DateTime fechaActualizacion;
+
+  const ResultadoConsulta({
+    required this.datos,
+    required this.desdeCache,
+    required this.fechaActualizacion,
+  });
+}
+
 class ApiService {
   static final ApiService _instance = ApiService._internal();
 
@@ -65,6 +79,25 @@ class ApiService {
     return _request('GET', endpoint, queryParameters: queryParameters);
   }
 
+  // ISSUE #40: Consulta GET que incluye los metadatos.
+  // Permite desactivar la recuperación desde caché cuando
+  // se requiere información confirmada por el servidor.
+  Future<ResultadoConsulta<dynamic>> getConMetadatos(
+    String endpoint, {
+    Map<String, dynamic>? queryParameters,
+    bool permitirCache = true,
+  }) async {
+    final resultado = await _request(
+      'GET',
+      endpoint,
+      queryParameters: queryParameters,
+      incluirMetadatos: true,
+      permitirCache: permitirCache,
+    );
+
+    return resultado as ResultadoConsulta<dynamic>;
+  }
+
   Future<dynamic> post(String endpoint, {dynamic data}) {
     return _request('POST', endpoint, data: data);
   }
@@ -82,11 +115,15 @@ class ApiService {
     String endpoint, {
     dynamic data,
     Map<String, dynamic>? queryParameters,
+    bool incluirMetadatos = false,
+    bool permitirCache = true,
   }) async {
     final session = cache.session;
+
     final read = method == 'GET'
         ? cache.beginRead(endpoint, queryParameters)
         : null;
+
     try {
       final response = await _dio.request(
         endpoint,
@@ -94,45 +131,100 @@ class ApiService {
         queryParameters: queryParameters,
         options: Options(method: method),
       );
+
+      // ISSUE #40: Evitar entregar datos de una sesión anterior.
+      if (!identical(session, cache.session)) {
+        throw ApiException('La sesión cambió durante la consulta.');
+      }
+
       final status = response.statusCode ?? 0;
+      final fechaActualizacion = DateTime.now().toUtc();
+
       if (status >= 200 && status < 300) {
-        if (read != null) await cache.store(read, response.data);
+        if (read != null) {
+          await cache.store(read, response.data);
+        }
+
         await _invalidateAfterMutation(session, method, endpoint);
       }
-      return response.data;
-      } on DioException catch (e) {
-        final onSessionExpired = _onSessionExpired;
 
-        if (e.response?.statusCode == 401 &&
-            endpoint != '/auth/login' &&
-            endpoint != '/auth/registro' &&
-            session != null &&
-            identical(session, cache.session) &&
-            onSessionExpired != null) {
-          await onSessionExpired();
-        }
-
-        // Si falla una consulta GET por problemas de conexión,
-        // intentar recuperar la información desde la caché local.
-        final esErrorDeConexion =
-            e.type == DioExceptionType.connectionError ||
-            e.type == DioExceptionType.connectionTimeout ||
-            e.type == DioExceptionType.receiveTimeout ||
-            e.type == DioExceptionType.sendTimeout;
-
-        if (method == 'GET' && read != null && esErrorDeConexion) {
-          final cached = await cache.read(
-            endpoint,
-            query: queryParameters,
-          );
-
-          if (cached != null) {
-            return cached.data;
-          }
-        }
-
-        throw ApiException.fromDio(e);
+      // Comprobar nuevamente después de las operaciones asíncronas.
+      if (!identical(session, cache.session)) {
+        throw ApiException('La sesión cambió durante la consulta.');
       }
+
+      // ISSUE #40: Identificar los datos obtenidos desde la API.
+      if (incluirMetadatos) {
+        return ResultadoConsulta<dynamic>(
+          datos: response.data,
+          desdeCache: false,
+          fechaActualizacion: fechaActualizacion,
+        );
+      }
+
+      return response.data;
+    } on DioException catch (e) {
+      final onSessionExpired = _onSessionExpired;
+
+      // Una respuesta de una sesión anterior no debe afectar
+      // a la sesión actual.
+      if (!identical(session, cache.session)) {
+        throw ApiException('La sesión cambió durante la consulta.');
+      }
+
+      // Una sesión expirada nunca debe utilizar la caché.
+      if (e.response?.statusCode == 401 &&
+          endpoint != '/auth/login' &&
+          endpoint != '/auth/registro' &&
+          session != null &&
+          onSessionExpired != null) {
+        await onSessionExpired();
+      }
+
+      final error = ApiException.fromDio(e);
+
+      // ISSUE #40: Recuperar información almacenada únicamente
+      // cuando exista un error de conectividad y la consulta
+      // permita utilizar la caché.
+      if (permitirCache &&
+          method == 'GET' &&
+          read != null &&
+          error.esErrorDeConexion &&
+          identical(session, cache.session)) {
+        final cached = await cache.read(endpoint, query: queryParameters);
+
+        // Evitar entregar datos si la sesión cambió.
+        if (!identical(session, cache.session)) {
+          throw ApiException('La sesión cambió durante la consulta.');
+        }
+
+        if (cached != null) {
+          // Conservar la fecha original de almacenamiento.
+          if (incluirMetadatos) {
+            return ResultadoConsulta<dynamic>(
+              datos: cached.data,
+              desdeCache: true,
+              fechaActualizacion: cached.updatedAt,
+            );
+          }
+
+          return cached.data;
+        }
+
+        // ISSUE #40: Informar cuando no exista información local.
+        throw ApiException(
+          'No hay conexión y no existe información '
+          'almacenada para esta consulta.',
+          esErrorDeConexion: true,
+          sinDatosEnCache: true,
+        );
+      }
+
+      // ISSUE #40: Si permitirCache es false, el error de red
+      // se devuelve directamente sin recuperar datos locales.
+      // Los errores HTTP tampoco deben ocultarse con la caché.
+      throw error;
+    }
   }
 
   Future<void> _invalidateAfterMutation(
@@ -143,40 +235,51 @@ class ApiService {
     if (method == 'POST' && endpoint == '/solicitudes') {
       await cache.invalidateSolicitudes(session);
     }
+
     if (method == 'PUT' || method == 'PATCH') {
       final match = RegExp(r'^/solicitudes/([1-9][0-9]*)(/cancelar|/estado)?$')
           .firstMatch(endpoint);
+
       if (match != null) {
         await cache.invalidateSolicitudes(session, id: int.parse(match[1]!));
       }
     }
   }
 
-  // Guardar token
+  // Guardar token.
   Future<void> guardarToken(String token) async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.setString('token', token);
   }
 
-  // Recuperar token
+  // Recuperar token.
   Future<String?> obtenerToken() async {
     final preferences = await SharedPreferences.getInstance();
     return preferences.getString('token');
   }
 
-  // Eliminar token
+  // Eliminar token.
   Future<void> eliminarToken() async {
     final preferences = await SharedPreferences.getInstance();
     await preferences.remove('token');
   }
 }
 
-// Manejo centralizado de errores
+// Manejo centralizado de errores.
 class ApiException implements Exception {
   final String message;
   final int? statusCode;
 
-  ApiException(this.message, {this.statusCode});
+  // ISSUE #40: Clasificación de errores de conectividad.
+  final bool esErrorDeConexion;
+  final bool sinDatosEnCache;
+
+  ApiException(
+    this.message, {
+    this.statusCode,
+    this.esErrorDeConexion = false,
+    this.sinDatosEnCache = false,
+  });
 
   factory ApiException.fromDio(DioException error) {
     final statusCode = error.response?.statusCode;
@@ -188,6 +291,7 @@ class ApiException implements Exception {
         return ApiException(
           'La conexión tardó demasiado. Intenta nuevamente.',
           statusCode: statusCode,
+          esErrorDeConexion: statusCode == null,
         );
 
       case DioExceptionType.connectionError:
@@ -195,6 +299,7 @@ class ApiException implements Exception {
           'No se pudo conectar con el servidor. '
           'Verifica que el backend esté funcionando.',
           statusCode: statusCode,
+          esErrorDeConexion: statusCode == null,
         );
 
       case DioExceptionType.badResponse:

@@ -39,8 +39,8 @@ class _ListadoScreenState extends State<ListadoScreen> {
 
       final solicitudProvider = context.read<SolicitudProvider>();
 
-      solicitudProvider.cargarSolicitudes();
-      solicitudProvider.cargarCategorias();
+      // ISSUE #40: Consultar solicitudes y categorías.
+      solicitudProvider.reintentarListado();
 
       _shakeProvider = context.read<ShakeProvider>();
 
@@ -55,6 +55,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
     _shakeProvider?.removeListener(_sincronizarDetector);
     _shakeDetector.dispose();
     _busquedaController.dispose();
+
     super.dispose();
   }
 
@@ -83,7 +84,9 @@ class _ListadoScreenState extends State<ListadoScreen> {
       ),
     );
 
-    provider.cargarSolicitudes();
+    // ISSUE #40: Intentar recuperar la conexión y
+    // actualizar solicitudes y categorías.
+    provider.reintentarListado();
   }
 
   void _sincronizarDetector() {
@@ -95,11 +98,30 @@ class _ListadoScreenState extends State<ListadoScreen> {
       _shakeDetector.detener();
     }
   }
+
   @override
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;
+
     return Scaffold(
-      appBar: AppBar(title: const Text('Solicitudes'), centerTitle: false),
+      appBar: AppBar(
+        title: const Text('Solicitudes'),
+        centerTitle: false,
+        actions: [
+          // ISSUE #40: Actualización manual.
+          Consumer<SolicitudProvider>(
+            builder: (context, provider, child) {
+              return IconButton(
+                tooltip: 'Actualizar',
+                onPressed: provider.cargandoSolicitudes
+                    ? null
+                    : provider.reintentarListado,
+                icon: const Icon(Icons.refresh),
+              );
+            },
+          ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _abrirFormulario(),
         icon: const Icon(Icons.add),
@@ -114,17 +136,195 @@ class _ListadoScreenState extends State<ListadoScreen> {
                 padding: const EdgeInsets.all(16),
                 child: Column(
                   children: [
-                    _construirBusqueda(provider),
-                    const SizedBox(height: 12),
-                    _construirFiltros(provider),
-                    const SizedBox(height: 16),
-                    Expanded(child: _construirContenido(provider, usuario)),
+                    // ISSUE #40: Permitir desplazamiento
+                    // de los filtros y avisos.
+                    Flexible(
+                      flex: 2,
+                      child: SingleChildScrollView(
+                        child: Column(
+                          children: [
+                            _construirAvisos(provider),
+                            _construirBusqueda(provider),
+                            const SizedBox(height: 12),
+                            _construirFiltros(provider),
+                            const SizedBox(height: 16),
+                          ],
+                        ),
+                      ),
+                    ),
+
+                    Expanded(
+                      flex: 3,
+                      child: _construirContenido(provider, usuario),
+                    ),
                   ],
                 ),
               ),
             ),
           );
         },
+      ),
+    );
+  }
+
+  // ISSUE #40: Mostrar avisos independientes para
+  // solicitudes y categorías.
+  Widget _construirAvisos(SolicitudProvider provider) {
+    return Column(
+      children: [
+        if (provider.estadoListado.sinConexion)
+          _construirAvisoSinConexion(
+            recurso: 'Solicitudes',
+            estado: provider.estadoListado,
+            cargando: provider.cargandoSolicitudes,
+            reintentar: provider.reintentarListado,
+          ),
+
+        if (provider.estadoCategorias.sinConexion)
+          _construirAvisoSinConexion(
+            recurso: 'Categorías',
+            estado: provider.estadoCategorias,
+            cargando: provider.cargandoCategorias,
+            reintentar: provider.cargarCategorias,
+          ),
+
+        // Los errores del servidor y autorización
+        // deben mostrarse como errores, no como caché.
+        if (provider.errorCategorias != null &&
+            !provider.estadoCategorias.sinConexion)
+          _construirAvisoErrorCategorias(provider),
+      ],
+    );
+  }
+
+  // ISSUE #40: Aviso de modo sin conexión.
+  Widget _construirAvisoSinConexion({
+    required String recurso,
+    required EstadoConsulta estado,
+    required bool cargando,
+    required VoidCallback reintentar,
+  }) {
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colores.tertiaryContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.wifi_off,
+                color: colores.onTertiaryContainer,
+                size: 22,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Modo sin conexión: $recurso',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onTertiaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            estado.desdeCache
+                ? 'Estás visualizando información almacenada '
+                      'en este dispositivo.'
+                : estado.sinDatosEnCache
+                ? 'No existe información almacenada '
+                      'para esta consulta.'
+                : 'No se pudo conectar con el servidor.',
+            style: TextStyle(color: colores.onTertiaryContainer),
+          ),
+
+          if (estado.fechaActualizacion != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              'Última actualización: '
+              '${_formatearFecha(estado.fechaActualizacion!)}',
+              style: TextStyle(
+                fontSize: 12,
+                color: colores.onTertiaryContainer,
+              ),
+            ),
+          ],
+
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: cargando ? null : reintentar,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar conexión'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ISSUE #40: Mostrar errores de categorías que
+  // no corresponden a problemas de conectividad.
+  Widget _construirAvisoErrorCategorias(SolicitudProvider provider) {
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 12),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: colores.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(Icons.error_outline, color: colores.onErrorContainer),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'No se pudieron cargar las categorías.',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onErrorContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 6),
+
+          Text(
+            provider.errorCategorias!,
+            style: TextStyle(color: colores.onErrorContainer),
+          ),
+
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: provider.cargandoCategorias
+                  ? null
+                  : provider.cargarCategorias,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar categorías'),
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -138,9 +338,11 @@ class _ListadoScreenState extends State<ListadoScreen> {
         ),
       ),
     );
+
     if (!mounted || guardada != true) return;
 
-    // El formulario guarda mediante el mismo provider que observa este listado.
+    // El formulario guarda mediante el mismo provider
+    // que observa este listado.
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
         content: Text(
@@ -174,10 +376,22 @@ class _ListadoScreenState extends State<ListadoScreen> {
   }
 
   Widget _construirFiltros(SolicitudProvider provider) {
+    // ISSUE #40: Evitar que el filtro seleccionado
+    // produzca un error cuando las categorías no
+    // estén disponibles en la API ni en la caché.
+    final categoriaSeleccionada =
+        provider.categorias.any(
+          (categoria) => categoria.id == provider.categoriaFiltro,
+        )
+        ? provider.categoriaFiltro
+        : null;
+
     return Column(
       children: [
         DropdownButtonFormField<String?>(
+          key: ValueKey('estado_${provider.estadoFiltro}'),
           initialValue: provider.estadoFiltro,
+          isExpanded: true,
           decoration: InputDecoration(
             labelText: 'Estado',
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -206,9 +420,13 @@ class _ListadoScreenState extends State<ListadoScreen> {
           ],
           onChanged: provider.cambiarEstadoFiltro,
         ),
+
         const SizedBox(height: 10),
+
         DropdownButtonFormField<int?>(
-          initialValue: provider.categoriaFiltro,
+          key: ValueKey('categoria_$categoriaSeleccionada'),
+          initialValue: categoriaSeleccionada,
+          isExpanded: true,
           decoration: InputDecoration(
             labelText: 'Categoría',
             border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
@@ -218,16 +436,34 @@ class _ListadoScreenState extends State<ListadoScreen> {
               value: null,
               child: Text('Todas las categorías'),
             ),
+
             ...provider.categorias.map(
               (categoria) => DropdownMenuItem<int?>(
                 value: categoria.id,
-                child: Text(categoria.nombre),
+                child: Text(categoria.nombre, overflow: TextOverflow.ellipsis),
               ),
             ),
           ],
           onChanged: provider.cambiarCategoriaFiltro,
         ),
+
+        // Informar si el filtro sigue activo pero
+        // su categoría no está disponible.
+        if (provider.categoriaFiltro != null && categoriaSeleccionada == null)
+          Padding(
+            padding: const EdgeInsets.only(top: 8),
+            child: Text(
+              'La categoría seleccionada no está disponible. '
+              'Puedes limpiar los filtros.',
+              style: TextStyle(
+                fontSize: 12,
+                color: Theme.of(context).colorScheme.error,
+              ),
+            ),
+          ),
+
         const SizedBox(height: 8),
+
         Align(
           alignment: Alignment.centerRight,
           child: TextButton.icon(
@@ -248,16 +484,44 @@ class _ListadoScreenState extends State<ListadoScreen> {
       return const Center(child: CircularProgressIndicator());
     }
 
+    // ISSUE #40: No confundir una consulta fallida
+    // sin caché con un listado vacío válido.
+    if (provider.estadoListado.sinDatosEnCache) {
+      return _construirSinDatosEnCache(provider);
+    }
+
+    // ISSUE #40: Mostrar errores de consulta cuando no
+    // existen solicitudes disponibles.
+    //
+    // Un error al crear o editar una solicitud no debe
+    // ocultar el listado previamente consultado.
     if (provider.errorSolicitudes != null && provider.solicitudes.isEmpty) {
       return _construirError(provider);
     }
 
     if (provider.solicitudes.isEmpty) {
-      return _construirVacio();
+      return RefreshIndicator(
+        onRefresh: provider.reintentarListado,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                  child: _construirVacio(),
+                ),
+              ],
+            );
+          },
+        ),
+      );
     }
 
     return RefreshIndicator(
-      onRefresh: provider.cargarSolicitudes,
+      // ISSUE #40: Actualizar ambos recursos al
+      // deslizar hacia abajo.
+      onRefresh: provider.reintentarListado,
       child: ListView.separated(
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.only(bottom: 90),
@@ -272,26 +536,81 @@ class _ListadoScreenState extends State<ListadoScreen> {
     );
   }
 
+  // ISSUE #40: Estado específico cuando no existe
+  // información previamente almacenada.
+  Widget _construirSinDatosEnCache(SolicitudProvider provider) {
+    final colores = Theme.of(context).colorScheme;
+
+    return Center(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.cloud_off_outlined, size: 56, color: colores.primary),
+
+            const SizedBox(height: 12),
+
+            const Text(
+              'Sin información almacenada',
+              textAlign: TextAlign.center,
+              style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+            ),
+
+            const SizedBox(height: 8),
+
+            const Text(
+              'No hay conexión con el servidor y no existen '
+              'solicitudes almacenadas para los filtros actuales.',
+              textAlign: TextAlign.center,
+            ),
+
+            const SizedBox(height: 16),
+
+            ElevatedButton.icon(
+              onPressed: provider.cargandoSolicitudes
+                  ? null
+                  : provider.reintentarListado,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _construirError(SolicitudProvider provider) {
     return Center(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.error_outline, size: 48),
-          const SizedBox(height: 12),
-          const Text(
-            'No se pudieron cargar las solicitudes.',
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 8),
-          Text(provider.errorSolicitudes!, textAlign: TextAlign.center),
-          const SizedBox(height: 16),
-          ElevatedButton.icon(
-            onPressed: provider.cargarSolicitudes,
-            icon: const Icon(Icons.refresh),
-            label: const Text('Reintentar'),
-          ),
-        ],
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.error_outline, size: 48),
+
+            const SizedBox(height: 12),
+
+            const Text(
+              'No se pudieron cargar las solicitudes.',
+              textAlign: TextAlign.center,
+            ),
+
+            const SizedBox(height: 8),
+
+            Text(provider.errorSolicitudes!, textAlign: TextAlign.center),
+
+            const SizedBox(height: 16),
+
+            ElevatedButton.icon(
+              onPressed: provider.cargandoSolicitudes
+                  ? null
+                  : provider.reintentarListado,
+              icon: const Icon(Icons.refresh),
+              label: const Text('Reintentar'),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -306,12 +625,16 @@ class _ListadoScreenState extends State<ListadoScreen> {
             size: 64,
             color: Theme.of(context).colorScheme.primary,
           ),
+
           const SizedBox(height: 16),
+
           const Text(
             'No hay solicitudes',
             style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
+
           const SizedBox(height: 8),
+
           const Text(
             'No se encontraron solicitudes con los filtros actuales.',
             textAlign: TextAlign.center,
@@ -332,13 +655,14 @@ class _ListadoScreenState extends State<ListadoScreen> {
         solicitud.usuarioId == usuario.id &&
         solicitud.estado == EstadoSolicitud.solicitada &&
         !solicitud.cancelada;
+
     final categoria = provider.categorias.where(
       (c) => c.id == solicitud.categoriaId,
     );
 
     final nombreCategoria = categoria.isNotEmpty
         ? categoria.first.nombre
-        : 'Categoría';
+        : 'Categoría #${solicitud.categoriaId}';
 
     return Card(
       elevation: 1,
@@ -367,10 +691,40 @@ class _ListadoScreenState extends State<ListadoScreen> {
                       ),
                     ),
                   ),
+
                   _construirEstado(solicitud),
                 ],
               ),
+
+              // ISSUE #40: Identificar también en
+              // cada tarjeta los datos almacenados.
+              if (provider.estadoListado.desdeCache) ...[
+                const SizedBox(height: 8),
+                Row(
+                  children: [
+                    Icon(
+                      Icons.storage_outlined,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+
+                    const SizedBox(width: 6),
+
+                    Expanded(
+                      child: Text(
+                        'Información almacenada',
+                        style: TextStyle(
+                          fontSize: 12,
+                          color: Theme.of(context).colorScheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+
               const SizedBox(height: 12),
+
               Text(
                 nombreCategoria,
                 style: TextStyle(
@@ -378,18 +732,24 @@ class _ListadoScreenState extends State<ListadoScreen> {
                   fontWeight: FontWeight.w600,
                 ),
               ),
+
               const SizedBox(height: 6),
+
               Text(
                 solicitud.descripcion,
                 maxLines: 3,
                 overflow: TextOverflow.ellipsis,
               ),
+
               const SizedBox(height: 12),
+
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   const Icon(Icons.location_on_outlined, size: 18),
+
                   const SizedBox(width: 6),
+
                   Expanded(
                     child: Text(
                       solicitud.direccion,
@@ -399,17 +759,23 @@ class _ListadoScreenState extends State<ListadoScreen> {
                   ),
                 ],
               ),
+
               if (solicitud.fechaCreacion != null) ...[
                 const SizedBox(height: 8),
+
                 Row(
                   children: [
                     const Icon(Icons.calendar_today, size: 16),
+
                     const SizedBox(width: 6),
+
                     Text(_formatearFecha(solicitud.fechaCreacion!)),
                   ],
                 ),
               ],
+
               const SizedBox(height: 12),
+
               Align(
                 alignment: Alignment.centerRight,
                 child: Wrap(
@@ -421,6 +787,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
                         icon: const Icon(Icons.edit_outlined),
                         label: const Text('Editar'),
                       ),
+
                     TextButton.icon(
                       onPressed: () {
                         Navigator.pushNamed(
@@ -474,10 +841,13 @@ class _ListadoScreenState extends State<ListadoScreen> {
     switch (solicitud.estado) {
       case EstadoSolicitud.solicitada:
         return Colors.orange;
+
       case EstadoSolicitud.aceptada:
         return Colors.blue;
+
       case EstadoSolicitud.enRecoleccion:
         return Colors.purple;
+
       case EstadoSolicitud.finalizada:
         return Colors.green;
     }
@@ -487,10 +857,13 @@ class _ListadoScreenState extends State<ListadoScreen> {
     final fechaLocal = fecha.toLocal();
 
     final dia = fechaLocal.day.toString().padLeft(2, '0');
+
     final mes = fechaLocal.month.toString().padLeft(2, '0');
+
     final anio = fechaLocal.year;
 
     final hora = fechaLocal.hour.toString().padLeft(2, '0');
+
     final minuto = fechaLocal.minute.toString().padLeft(2, '0');
 
     return '$dia/$mes/$anio $hora:$minuto';

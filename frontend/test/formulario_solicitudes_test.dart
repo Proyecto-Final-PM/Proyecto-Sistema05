@@ -72,6 +72,41 @@ class ServicioDePrueba extends SolicitudService {
     return [fila];
   }
 
+  // ISSUE #40: Simular categorías con metadatos.
+  @override
+  Future<ResultadoConsulta<List<Categoria>>>
+  listarCategoriasConMetadatos() async {
+    final datos = await listarCategorias();
+
+    return ResultadoConsulta<List<Categoria>>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
+  // ISSUE #40: Simular listado con metadatos.
+  @override
+  Future<ResultadoConsulta<List<Solicitud>>> listarSolicitudesConMetadatos({
+    String? busqueda,
+    String? estado,
+    int? categoriaId,
+    bool? cancelada,
+  }) async {
+    final datos = await listarSolicitudes(
+      busqueda: busqueda,
+      estado: estado,
+      categoriaId: categoriaId,
+      cancelada: cancelada,
+    );
+
+    return ResultadoConsulta<List<Solicitud>>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
   @override
   Future<Solicitud> crearSolicitud({
     required int categoriaId,

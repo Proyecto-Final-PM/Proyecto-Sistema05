@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import 'dart:async';
+
 import '../../models/categoria.dart';
 import '../../models/enums.dart';
 import '../../models/historial.dart';
@@ -8,6 +10,7 @@ import '../../models/solicitud.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/operador.dart';
+import '../../services/conectividad_service.dart';
 
 class AdminOperadorScreen extends StatelessWidget {
   const AdminOperadorScreen({super.key, this.servicio});
@@ -18,6 +21,7 @@ class AdminOperadorScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
     final usuario = auth.usuario;
+
     if (auth.isInitializing || usuario?.rol != RolUsuario.operador) {
       return Scaffold(
         appBar: AppBar(title: const Text('Administración de Operador')),
@@ -27,13 +31,17 @@ class AdminOperadorScreen extends StatelessWidget {
               : Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
-                    usuario == null ? 'Inicia sesión para acceder al panel.' : 'Esta sección está disponible únicamente para cuentas con rol de operador.',
+                    usuario == null
+                        ? 'Inicia sesión para acceder al panel.'
+                        : 'Esta sección está disponible únicamente '
+                              'para cuentas con rol de operador.',
                     textAlign: TextAlign.center,
                   ),
                 ),
         ),
       );
     }
+
     return _PanelOperador(key: ValueKey(usuario!.id), servicio: servicio);
   }
 }
@@ -53,37 +61,116 @@ typedef _ConsultaSolicitudes = ({
   int? categoriaId,
 });
 
+// ISSUE #40: Estado independiente de cada consulta.
+class _EstadoConsultaOperador {
+  bool desdeCache = false;
+  bool sinConexion = false;
+  bool sinDatosEnCache = false;
+  DateTime? fechaActualizacion;
+
+  void actualizar<T>(ResultadoConsulta<T> resultado) {
+    desdeCache = resultado.desdeCache;
+    sinConexion = resultado.desdeCache;
+    sinDatosEnCache = false;
+    fechaActualizacion = resultado.fechaActualizacion;
+  }
+
+  void registrarError(Object error) {
+    desdeCache = false;
+    fechaActualizacion = null;
+
+    sinConexion = error is ApiException && error.esErrorDeConexion;
+
+    sinDatosEnCache = error is ApiException && error.sinDatosEnCache;
+  }
+
+  void limpiar() {
+    desdeCache = false;
+    sinConexion = false;
+    sinDatosEnCache = false;
+    fechaActualizacion = null;
+  }
+}
+
 class _PanelOperadorState extends State<_PanelOperador> {
   late final _operadorService = widget.servicio ?? OperadorService();
+
   final TextEditingController _busquedaCtrl = TextEditingController();
+
   final ValueNotifier<bool> _tieneBusquedaNotifier = ValueNotifier<bool>(false);
 
   List<Categoria> _categorias = [];
   List<Solicitud> _solicitudes = [];
   List<Historial> _historialSeleccionado = [];
+
   Solicitud? _solicitudSeleccionada;
 
   EstadoSolicitud? _filtroEstado;
   int? _filtroCategoria;
+
   bool _cargando = false;
   bool _cargandoCategorias = false;
   bool _cargandoHistorial = false;
   bool _procesandoAccion = false;
+
   final _confirmadas = <int, Solicitud>{};
   final _pendientesDeConfirmar = <int>{};
   final _consultandoEstado = <int>{};
+
   _ConsultaSolicitudes? _consultaMostrada;
+
   String? _errorMensaje;
   String? _errorHistorial;
+  String? _errorCategorias;
+
   int _peticionSolicitudesSeq = 0;
   int _peticionHistorialSeq = 0;
+
+  // ISSUE #40: Metadatos independientes.
+  final _estadoListado = _EstadoConsultaOperador();
+  final _estadoCategorias = _EstadoConsultaOperador();
+  final _estadoHistorial = _EstadoConsultaOperador();
+
+  // ISSUE #40: Recuperación automática del operador.
+  ConectividadService? _conectividadService;
+
+  bool _recuperandoConexion = false;
+  int _ultimaRecuperacionConfirmada = 0;
+
+  final _confirmacionesSinConexion = <int>{};
+
+  bool get _modoSinConexion =>
+      _estadoListado.sinConexion ||
+      _estadoCategorias.sinConexion ||
+      _estadoHistorial.sinConexion ||
+      _confirmacionesSinConexion.isNotEmpty;
+
+  bool get _consultasPendientes =>
+      _cargando ||
+      _cargandoCategorias ||
+      _cargandoHistorial ||
+      _procesandoAccion ||
+      _consultandoEstado.isNotEmpty;
 
   @override
   void initState() {
     super.initState();
+
     _busquedaCtrl.addListener(_onBusquedaChanged);
+
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (!mounted) return;
+
+      // ISSUE #40: Obtener el servicio centralizado.
+      // Es opcional para mantener compatibles las pruebas
+      // que construyen el panel de manera independiente.
+      _conectividadService = context.read<ConectividadService?>();
+
+      _ultimaRecuperacionConfirmada =
+          _conectividadService?.recuperacionesConfirmadas ?? 0;
+
+      _conectividadService?.addListener(_detectarConexionRecuperada);
+
       _cargarCategorias();
       _cargarSolicitudes();
     });
@@ -91,6 +178,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   void _onBusquedaChanged() {
     final tieneTexto = _busquedaCtrl.text.isNotEmpty;
+
     if (_tieneBusquedaNotifier.value != tieneTexto) {
       _tieneBusquedaNotifier.value = tieneTexto;
     }
@@ -98,42 +186,173 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   @override
   void dispose() {
+    _peticionSolicitudesSeq++;
+    _peticionHistorialSeq++;
+
+    // ISSUE #40: Eliminar el listener al salir del panel.
+    _conectividadService?.removeListener(_detectarConexionRecuperada);
+
+    _conectividadService = null;
+
+    _confirmacionesSinConexion.clear();
+
     _busquedaCtrl.removeListener(_onBusquedaChanged);
     _busquedaCtrl.dispose();
     _tieneBusquedaNotifier.dispose();
+
     super.dispose();
   }
 
+  // ISSUE #40: Formatear la fecha almacenada
+  // utilizando la hora local del dispositivo.
+  String _formatearFecha(DateTime fecha) {
+    final local = fecha.toLocal();
+
+    String dos(int valor) => valor.toString().padLeft(2, '0');
+
+    return '${dos(local.day)}/${dos(local.month)}/'
+        '${local.year} '
+        '${dos(local.hour)}:${dos(local.minute)}:'
+        '${dos(local.second)}';
+  }
+
+  // ISSUE #40: Aviso reutilizable para consultas sin conexión.
+  Widget _avisoSinConexion({
+    required String recurso,
+    required _EstadoConsultaOperador estado,
+    required VoidCallback reintentar,
+    required bool cargando,
+  }) {
+    if (!estado.sinConexion) {
+      return const SizedBox.shrink();
+    }
+
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: colores.tertiaryContainer,
+        borderRadius: BorderRadius.circular(10),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.wifi_off,
+                color: colores.onTertiaryContainer,
+                size: 20,
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  'Modo sin conexión: $recurso',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onTertiaryContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 4),
+          Text(
+            estado.desdeCache
+                ? 'Estás visualizando información almacenada.'
+                : estado.sinDatosEnCache
+                ? 'No existe información almacenada '
+                      'para esta consulta.'
+                : 'No se pudo conectar con el servidor.',
+            style: TextStyle(color: colores.onTertiaryContainer),
+          ),
+          if (estado.fechaActualizacion != null)
+            Text(
+              'Última actualización: '
+              '${_formatearFecha(estado.fechaActualizacion!)}',
+              style: TextStyle(
+                color: colores.onTertiaryContainer,
+                fontSize: 12,
+              ),
+            ),
+          Align(
+            alignment: Alignment.centerRight,
+            child: TextButton.icon(
+              onPressed: cargando ? null : reintentar,
+              icon: const Icon(Icons.refresh, size: 18),
+              label: const Text('Reintentar conexión'),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ISSUE #40: Cargar categorías conservando metadatos.
   Future<void> _cargarCategorias() async {
     if (!mounted || _cargandoCategorias) return;
-    setState(() => _cargandoCategorias = true);
+
+    setState(() {
+      _cargandoCategorias = true;
+      _errorCategorias = null;
+    });
+
     try {
-      final cats = await _operadorService.listarCategorias();
+      final resultado = await _operadorService.listarCategoriasConMetadatos();
+
       if (!mounted) return;
+
+      final cats = resultado.datos;
+
       final categoriaFiltroValida =
           _filtroCategoria == null || cats.any((c) => c.id == _filtroCategoria);
+
       setState(() {
         _categorias = cats;
+        _estadoCategorias.actualizar(resultado);
+
         if (!categoriaFiltroValida) {
           _filtroCategoria = null;
         }
       });
+
+      if (!categoriaFiltroValida) {
+        await _cargarSolicitudes();
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
-      _mostrarSnack('Error al cargar categorías: ${e.message}');
+
+      setState(() {
+        _categorias = [];
+        _errorCategorias = e.message;
+        _estadoCategorias.registrarError(e);
+      });
     } catch (e) {
       if (!mounted) return;
-      _mostrarSnack('Error al cargar categorías: $e');
+
+      setState(() {
+        _categorias = [];
+        _errorCategorias = e.toString();
+        _estadoCategorias.registrarError(e);
+      });
     } finally {
       if (mounted) {
         setState(() => _cargandoCategorias = false);
+
+        // ISSUE #40
+        _notificarEstadoConexion();
       }
     }
   }
 
   void _mostrarSnack(String mensaje) {
     if (!mounted) return;
+
     final messenger = ScaffoldMessenger.maybeOf(context);
+
     messenger?.showSnackBar(SnackBar(content: Text(mensaje)));
   }
 
@@ -143,6 +362,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
         return cat.nombre;
       }
     }
+
     return 'Categoría #$categoriaId';
   }
 
@@ -162,22 +382,30 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   Solicitud _conservarConfirmacion(Solicitud recibida) {
     final confirmada = _confirmadas[recibida.id];
+
     if (confirmada == null) return recibida;
-    // El contrato solo permite avanzar el estado y la cancelación es irreversible.
+
+    // El contrato solo permite avanzar el estado
+    // y la cancelación es irreversible.
     if (recibida.estado.index < confirmada.estado.index ||
         (confirmada.cancelada && !recibida.cancelada) ||
         (recibida.estado == confirmada.estado &&
             recibida.cantidadRecolectada != confirmada.cantidadRecolectada)) {
       return confirmada;
     }
+
     _confirmadas[recibida.id] = recibida;
+
     return recibida;
   }
 
   void _aplicarSolicitudConfirmada(Solicitud actualizada) {
     final confirmada = _conservarConfirmacion(actualizada);
+
     _confirmadas[confirmada.id] = confirmada;
+
     final consulta = _consultaMostrada;
+
     _solicitudes = [
       for (final item in _solicitudes)
         if (item.id != confirmada.id)
@@ -185,111 +413,313 @@ class _PanelOperadorState extends State<_PanelOperador> {
         else if (consulta != null && _coincideConFiltros(confirmada, consulta))
           confirmada,
     ];
+
     if (_solicitudSeleccionada?.id == confirmada.id) {
       _solicitudSeleccionada = confirmada;
     }
   }
 
+  void _limpiarHistorial() {
+    _solicitudSeleccionada = null;
+    _historialSeleccionado = [];
+    _errorHistorial = null;
+    _cargandoHistorial = false;
+    _estadoHistorial.limpiar();
+    _peticionHistorialSeq++;
+  }
+
+  // ISSUE #40: Consultar listado con metadatos.
   Future<void> _cargarSolicitudes() async {
     if (!mounted) return;
+
     final seq = ++_peticionSolicitudesSeq;
     final consulta = _consultaActual;
+
     setState(() {
       _cargando = true;
       _errorMensaje = null;
+
       if (_consultaMostrada != consulta) {
         _solicitudes = [];
         _consultaMostrada = null;
-        _solicitudSeleccionada = null;
-        _historialSeleccionado = [];
-        _errorHistorial = null;
-        _cargandoHistorial = false;
-        _peticionHistorialSeq++;
+        _estadoListado.limpiar();
+        _limpiarHistorial();
       }
     });
 
     try {
-      final lista = await _operadorService.listarSolicitudesOperador(
-        busqueda: consulta.busqueda,
-        estado: consulta.estado,
-        categoriaId: consulta.categoriaId,
-      );
-      if (!mounted || seq != _peticionSolicitudesSeq) return;
+      final resultado = await _operadorService
+          .listarSolicitudesOperadorConMetadatos(
+            busqueda: consulta.busqueda,
+            estado: consulta.estado,
+            categoriaId: consulta.categoriaId,
+          );
+
+      if (!mounted || seq != _peticionSolicitudesSeq) {
+        return;
+      }
 
       setState(() {
-        _solicitudes = lista
-            .map(_conservarConfirmacion)
+        _estadoListado.actualizar(resultado);
+
+        // Los datos almacenados no deben modificar
+        // las confirmaciones recibidas del servidor.
+        _solicitudes = resultado.datos
+            .map(
+              (item) => resultado.desdeCache
+                  ? (_confirmadas[item.id] ?? item)
+                  : _conservarConfirmacion(item),
+            )
             .where((item) => _coincideConFiltros(item, consulta))
             .toList();
+
         _consultaMostrada = consulta;
-        for (final item in _solicitudes) {
-          if (item.id == _solicitudSeleccionada?.id) {
-            _solicitudSeleccionada = item;
-            break;
+
+        final idSeleccionado = _solicitudSeleccionada?.id;
+
+        if (idSeleccionado != null) {
+          final coincidencias = _solicitudes.where(
+            (item) => item.id == idSeleccionado,
+          );
+
+          if (coincidencias.isEmpty) {
+            _limpiarHistorial();
+          } else {
+            _solicitudSeleccionada = coincidencias.first;
           }
         }
       });
     } on ApiException catch (e) {
-      if (!mounted || seq != _peticionSolicitudesSeq) return;
-      setState(() => _errorMensaje = e.message);
+      if (!mounted || seq != _peticionSolicitudesSeq) {
+        return;
+      }
+
+      setState(() {
+        _errorMensaje = e.message;
+        _estadoListado.registrarError(e);
+
+        // No presentar un listado anterior como si
+        // correspondiera a una consulta fallida.
+        // Solo conservar confirmaciones reales del servidor.
+        _solicitudes = e.statusCode == 401 || e.statusCode == 403
+            ? []
+            : _solicitudes
+                  .where((item) => _confirmadas.containsKey(item.id))
+                  .map((item) => _confirmadas[item.id]!)
+                  .where((item) => _coincideConFiltros(item, consulta))
+                  .toList();
+
+        if (_solicitudes.isEmpty) {
+          _limpiarHistorial();
+        }
+      });
     } catch (e) {
-      if (!mounted || seq != _peticionSolicitudesSeq) return;
-      setState(() => _errorMensaje = e.toString());
+      if (!mounted || seq != _peticionSolicitudesSeq) {
+        return;
+      }
+
+      setState(() {
+        _errorMensaje = e.toString();
+        _estadoListado.registrarError(e);
+        _solicitudes = [];
+        _limpiarHistorial();
+      });
     } finally {
       if (mounted && seq == _peticionSolicitudesSeq) {
         setState(() => _cargando = false);
+
+        // ISSUE #40
+        _notificarEstadoConexion();
       }
     }
   }
 
+  // ISSUE #40: Consultar historial con metadatos.
   Future<void> _seleccionarSolicitud(Solicitud solicitud) async {
-    final int seq = ++_peticionHistorialSeq;
-
     if (!mounted) return;
+
+    final seq = ++_peticionHistorialSeq;
+
     setState(() {
       _solicitudSeleccionada = solicitud;
       _cargandoHistorial = true;
       _errorHistorial = null;
       _historialSeleccionado = [];
+      _estadoHistorial.limpiar();
     });
 
     try {
-      final items = await _operadorService.obtenerHistorialSolicitud(
-        solicitud.id,
-      );
-      if (!mounted || seq != _peticionHistorialSeq) return;
+      final resultado = await _operadorService
+          .obtenerHistorialSolicitudConMetadatos(solicitud.id);
+
+      if (!mounted || seq != _peticionHistorialSeq) {
+        return;
+      }
+
       setState(() {
-        _historialSeleccionado = items;
+        _historialSeleccionado = resultado.datos;
         _errorHistorial = null;
+        _estadoHistorial.actualizar(resultado);
       });
     } on ApiException catch (e) {
-      if (!mounted || seq != _peticionHistorialSeq) return;
+      if (!mounted || seq != _peticionHistorialSeq) {
+        return;
+      }
+
       setState(() {
         _historialSeleccionado = [];
         _errorHistorial = e.message;
+        _estadoHistorial.registrarError(e);
       });
     } catch (e) {
-      if (!mounted || seq != _peticionHistorialSeq) return;
+      if (!mounted || seq != _peticionHistorialSeq) {
+        return;
+      }
+
       setState(() {
         _historialSeleccionado = [];
         _errorHistorial = e.toString();
+        _estadoHistorial.registrarError(e);
       });
     } finally {
       if (mounted && seq == _peticionHistorialSeq) {
         setState(() => _cargandoHistorial = false);
+
+        // ISSUE #40
+        _notificarEstadoConexion();
+      }
+    }
+  }
+
+  // ISSUE #40: Reintentar las consultas del panel.
+  Future<void> _reintentarConexion() async {
+    if (!mounted) return;
+
+    await _cargarCategorias();
+
+    if (!mounted) return;
+
+    await _cargarSolicitudes();
+
+    if (!mounted) return;
+
+    final seleccionada = _solicitudSeleccionada;
+
+    if (seleccionada != null) {
+      await _seleccionarSolicitud(seleccionada);
+    }
+  }
+
+  // ISSUE #40: Notificar al servicio centralizado
+  // cuando alguna consulta falle por conectividad.
+  void _notificarEstadoConexion() {
+    if (!mounted) return;
+
+    if (_modoSinConexion) {
+      _conectividadService?.marcarSinConexion();
+    }
+  }
+
+  // ISSUE #40: Detectar cuando el coordinador
+  // haya validado la sesión y recuperado la conexión.
+  void _detectarConexionRecuperada() {
+    if (!mounted) return;
+
+    final servicio = _conectividadService;
+
+    if (servicio == null) return;
+
+    final recuperaciones = servicio.recuperacionesConfirmadas;
+
+    // Ignorar notificaciones que no correspondan
+    // a una recuperación confirmada.
+    if (recuperaciones == _ultimaRecuperacionConfirmada) {
+      return;
+    }
+
+    _ultimaRecuperacionConfirmada = recuperaciones;
+
+    if (!_modoSinConexion) return;
+
+    if (_recuperandoConexion ||
+        servicio.requiereRecuperacion ||
+        servicio.recuperandoConexion) {
+      _notificarEstadoConexion();
+      return;
+    }
+
+    unawaited(_recuperarConexionOperador());
+  }
+
+  // ISSUE #40: Recuperar los recursos afectados
+  // sin repetir operaciones de escritura.
+  Future<void> _recuperarConexionOperador() async {
+    if (!mounted || _recuperandoConexion) return;
+
+    if (_consultasPendientes) {
+      _notificarEstadoConexion();
+      return;
+    }
+
+    setState(() => _recuperandoConexion = true);
+
+    try {
+      // Recuperar categorías.
+      if (_estadoCategorias.sinConexion) {
+        await _cargarCategorias();
+      }
+
+      if (!mounted) return;
+
+      // Recuperar listado conservando los filtros.
+      if (_estadoListado.sinConexion) {
+        await _cargarSolicitudes();
+      }
+
+      if (!mounted) return;
+
+      // Recuperar el historial seleccionado.
+      final seleccionada = _solicitudSeleccionada;
+
+      if (_estadoHistorial.sinConexion && seleccionada != null) {
+        await _seleccionarSolicitud(seleccionada);
+      }
+
+      if (!mounted) return;
+
+      // Confirmar cambios cuyo resultado quedó
+      // indeterminado por una interrupción de red.
+      final pendientes = _confirmacionesSinConexion.toList();
+
+      for (final id in pendientes) {
+        if (!mounted) return;
+
+        await _confirmarEstado(id);
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _recuperandoConexion = false);
+
+        // Si todavía existen fallos de red,
+        // solicitar una nueva comprobación.
+        _notificarEstadoConexion();
       }
     }
   }
 
   EstadoSolicitud? _siguienteEstado(Solicitud s) {
     if (s.cancelada) return null;
+
     switch (s.estado) {
       case EstadoSolicitud.solicitada:
         return EstadoSolicitud.aceptada;
+
       case EstadoSolicitud.aceptada:
         return EstadoSolicitud.enRecoleccion;
+
       case EstadoSolicitud.enRecoleccion:
         return EstadoSolicitud.finalizada;
+
       case EstadoSolicitud.finalizada:
         return null;
     }
@@ -299,10 +729,13 @@ class _PanelOperadorState extends State<_PanelOperador> {
     switch (siguiente) {
       case EstadoSolicitud.aceptada:
         return 'Aceptar';
+
       case EstadoSolicitud.enRecoleccion:
         return 'Iniciar recolección';
+
       case EstadoSolicitud.finalizada:
         return 'Finalizar';
+
       case EstadoSolicitud.solicitada:
         return 'Solicitada';
     }
@@ -312,10 +745,13 @@ class _PanelOperadorState extends State<_PanelOperador> {
     switch (estado) {
       case EstadoSolicitud.solicitada:
         return 'Solicitada';
+
       case EstadoSolicitud.aceptada:
         return 'Aceptada';
+
       case EstadoSolicitud.enRecoleccion:
         return 'En recolección';
+
       case EstadoSolicitud.finalizada:
         return 'Finalizada';
     }
@@ -325,10 +761,13 @@ class _PanelOperadorState extends State<_PanelOperador> {
     switch (accion) {
       case AccionHistorial.creacion:
         return 'Creación';
+
       case AccionHistorial.modificacion:
         return 'Modificación';
+
       case AccionHistorial.cancelacion:
         return 'Cancelación';
+
       case AccionHistorial.cambioEstado:
         return 'Cambio de estado';
     }
@@ -338,18 +777,25 @@ class _PanelOperadorState extends State<_PanelOperador> {
     if (raw == null || raw.trim().isEmpty) {
       return 'Ingresa la cantidad recolectada en kg.';
     }
+
     final limpio = raw.trim().replaceAll(',', '.');
+
     final regexDosDecimales = RegExp(r'^\d+(\.\d{1,2})?$');
+
     if (!regexDosDecimales.hasMatch(limpio)) {
       return 'Usa un número válido con máximo 2 decimales.';
     }
+
     final valor = double.tryParse(limpio);
+
     if (valor == null || !valor.isFinite || valor <= 0) {
       return 'La cantidad debe ser mayor a 0.';
     }
+
     if (valor > 99999999.99) {
       return 'La cantidad no puede superar 99,999,999.99 kg.';
     }
+
     return null;
   }
 
@@ -367,49 +813,117 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   Future<void> _actualizarTrasCambio(int solicitudId) async {
     await _cargarSolicitudes();
+
     if (!mounted) return;
+
     final seleccionada = _solicitudSeleccionada;
+
     if (seleccionada?.id == solicitudId) {
       await _seleccionarSolicitud(seleccionada!);
     }
   }
 
+  // ISSUE #40: Confirmar el estado exclusivamente
+  // mediante una respuesta real del servidor.
   Future<void> _confirmarEstado(int solicitudId) async {
-    if (!mounted || _consultandoEstado.contains(solicitudId)) return;
+    if (!mounted || _consultandoEstado.contains(solicitudId)) {
+      return;
+    }
+
     setState(() => _consultandoEstado.add(solicitudId));
+
     try {
       final actualizada = await _operadorService.obtenerSolicitud(solicitudId);
+
       if (!mounted) return;
+
       setState(() {
         _aplicarSolicitudConfirmada(actualizada);
+
         _pendientesDeConfirmar.remove(solicitudId);
+
+        _confirmacionesSinConexion.remove(solicitudId);
       });
+
       await _actualizarTrasCambio(solicitudId);
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      setState(() {
+        if (error.esErrorDeConexion) {
+          _confirmacionesSinConexion.add(solicitudId);
+        } else {
+          // Los errores HTTP no deben provocar
+          // reintentos automáticos indefinidos.
+          _confirmacionesSinConexion.remove(solicitudId);
+        }
+      });
+
+      _mostrarSnack(
+        'No se pudo actualizar el estado '
+        'de la solicitud: ${error.message}',
+      );
     } catch (error) {
       if (!mounted) return;
-      _mostrarSnack('No se pudo actualizar el estado de la solicitud: $error');
+
+      setState(() {
+        _confirmacionesSinConexion.remove(solicitudId);
+      });
+
+      _mostrarSnack(
+        'No se pudo actualizar el estado '
+        'de la solicitud: $error',
+      );
     } finally {
-      if (mounted) setState(() => _consultandoEstado.remove(solicitudId));
+      if (mounted) {
+        setState(() {
+          _consultandoEstado.remove(solicitudId);
+        });
+
+        _notificarEstadoConexion();
+      }
     }
   }
 
   Future<void> _avanzarEstado(Solicitud solicitud) async {
     final siguiente = _siguienteEstado(solicitud);
+
     if (siguiente == null ||
         _procesandoAccion ||
+        _recuperandoConexion ||
         _pendientesDeConfirmar.contains(solicitud.id)) {
       return;
     }
 
+    // ISSUE #40: No iniciar cambios a partir
+    // de un listado almacenado o no actualizado.
+    if (_estadoListado.sinConexion || _errorMensaje != null || _cargando) {
+      _mostrarSnack(
+        'Se requiere actualizar la información '
+        'antes de cambiar el estado.',
+      );
+
+      return;
+    }
+
     setState(() => _procesandoAccion = true);
+
     try {
       double? cantidadKg;
+
       if (siguiente == EstadoSolicitud.finalizada) {
         cantidadKg = await _mostrarDialogoFinalizar(solicitud);
+
         if (cantidadKg == null || !mounted) return;
       }
 
+      if (_estadoListado.sinConexion || _errorMensaje != null || _cargando) {
+        _mostrarSnack('Actualiza la información antes de continuar.');
+        return;
+      }
+
       final CambioEstadoOperador cambio;
+
       try {
         cambio = await _operadorService.cambiarEstadoSolicitud(
           solicitudId: solicitud.id,
@@ -418,40 +932,73 @@ class _PanelOperadorState extends State<_PanelOperador> {
         );
       } on ApiException catch (error) {
         if (!mounted) return;
+
         final codigo = error.statusCode;
+
         if (codigo == 409) {
           setState(() => _pendientesDeConfirmar.add(solicitud.id));
+
           _mostrarSnack(
-            'Error 409: ${error.message}. Consultando el estado actual.',
+            'Error 409: ${error.message}. '
+            'Consultando el estado actual.',
           );
+
           await _confirmarEstado(solicitud.id);
+        } else if (error.esErrorDeConexion) {
+          // Una interrupción durante el PATCH no permite
+          // determinar si el servidor aplicó el cambio.
+          setState(() {
+            _pendientesDeConfirmar.add(solicitud.id);
+
+            // ISSUE #40: Confirmar automáticamente cuando
+            // se recupere la conexión.
+            _confirmacionesSinConexion.add(solicitud.id);
+          });
+
+          _mostrarSnack(
+            'No se pudo confirmar el cambio. '
+            'Consulta el estado antes de volver a intentarlo.',
+          );
         } else {
           _mostrarSnack(
             codigo == null ? error.message : 'Error $codigo: ${error.message}',
           );
         }
+
         return;
       } catch (error) {
-        if (mounted) _mostrarSnack('No se pudo cambiar el estado: $error');
+        if (mounted) {
+          _mostrarSnack('No se pudo cambiar el estado: $error');
+        }
+
         return;
       }
+
       if (!mounted) return;
 
       final fila = _solicitudes.firstWhere(
         (item) => item.id == cambio.id,
         orElse: () => _confirmadas[cambio.id] ?? solicitud,
       );
+
       final datos = fila.toJson()
         ..['estado'] = cambio.estado.toJson()
         ..['cancelada'] = cambio.cancelada
         ..['cantidad_recolectada'] = cambio.cantidadRecolectada;
+
       setState(() {
         _aplicarSolicitudConfirmada(Solicitud.fromJson(datos));
       });
+
       _mostrarSnack('Solicitud #${cambio.id}: ${cambio.mensaje}.');
+
       await _actualizarTrasCambio(cambio.id);
     } finally {
-      if (mounted) setState(() => _procesandoAccion = false);
+      if (mounted) {
+        setState(() => _procesandoAccion = false);
+
+        _notificarEstadoConexion();
+      }
     }
   }
 
@@ -469,12 +1016,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
         actions: [
           IconButton(
             tooltip: 'Actualizar',
-            onPressed: _cargando
+            onPressed: _cargando || _cargandoCategorias
                 ? null
-                : () async {
-                    await _cargarCategorias();
-                    await _cargarSolicitudes();
-                  },
+                : _reintentarConexion,
             icon: const Icon(Icons.refresh),
           ),
         ],
@@ -483,115 +1027,183 @@ class _PanelOperadorState extends State<_PanelOperador> {
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [
-            ValueListenableBuilder<bool>(
-              valueListenable: _tieneBusquedaNotifier,
-              builder: (context, tieneTexto, _) {
-                return TextField(
-                  controller: _busquedaCtrl,
-                  decoration: InputDecoration(
-                    labelText: 'Buscar por descripción o dirección',
-                    prefixIcon: const Icon(Icons.search),
-                    suffixIcon: tieneTexto
-                        ? IconButton(
-                            icon: const Icon(Icons.clear),
-                            onPressed: () {
-                              _busquedaCtrl.clear();
-                              _cargarSolicitudes();
-                            },
-                          )
-                        : null,
-                  ),
-                  onChanged: (_) => _cargarSolicitudes(),
-                  onSubmitted: (_) => _cargarSolicitudes(),
-                );
-              },
-            ),
-            const SizedBox(height: 12),
-            Row(
-              children: [
-                Expanded(
-                  child: DropdownButtonFormField<EstadoSolicitud?>(
-                    key: const ValueKey('filtro_estado_operador'),
-                    initialValue: _filtroEstado,
-                    decoration: const InputDecoration(labelText: 'Estado'),
-                    items: [
-                      const DropdownMenuItem<EstadoSolicitud?>(
-                        value: null,
-                        child: Text('Todos'),
-                      ),
-                      ...EstadoSolicitud.values.map(
-                        (est) => DropdownMenuItem<EstadoSolicitud?>(
-                          value: est,
-                          child: Text(_etiquetaEstado(est)),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      setState(() => _filtroEstado = val);
-                      _cargarSolicitudes();
-                    },
-                  ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: DropdownButtonFormField<int?>(
-                    key: ValueKey(valorFiltroCategoria),
-                    initialValue: valorFiltroCategoria,
-                    decoration: InputDecoration(
-                      labelText: 'Categoría',
-                      suffixIcon: _cargandoCategorias
-                          ? const Padding(
-                              padding: EdgeInsets.all(12),
-                              child: SizedBox(
-                                width: 16,
-                                height: 16,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            )
-                          : null,
-                    ),
-                    items: [
-                      const DropdownMenuItem<int?>(
-                        value: null,
-                        child: Text('Todas'),
-                      ),
-                      ..._categorias.map(
-                        (cat) => DropdownMenuItem<int?>(
-                          value: cat.id,
-                          child: Text(cat.nombre),
-                        ),
-                      ),
-                    ],
-                    onChanged: (val) {
-                      setState(() => _filtroCategoria = val);
-                      _cargarSolicitudes();
-                    },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 16),
-            if (_errorMensaje != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 12),
+            // ISSUE #40: Mantener los avisos y filtros
+            // desplazables para evitar que ocupen
+            // todo el espacio disponible.
+            Flexible(
+              flex: 1,
+              child: SingleChildScrollView(
                 child: Column(
                   children: [
-                    Text(
-                      'No se pudo actualizar el listado: $_errorMensaje',
-                      style: TextStyle(
-                        color: Theme.of(context).colorScheme.error,
+                    _avisoSinConexion(
+                      recurso: 'Solicitudes',
+                      estado: _estadoListado,
+                      reintentar: _reintentarConexion,
+                      cargando: _cargando,
+                    ),
+
+                    _avisoSinConexion(
+                      recurso: 'Categorías',
+                      estado: _estadoCategorias,
+                      reintentar: _cargarCategorias,
+                      cargando: _cargandoCategorias,
+                    ),
+
+                    if (_errorCategorias != null &&
+                        !_estadoCategorias.sinConexion)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 8),
+                        child: Column(
+                          children: [
+                            Text(
+                              'Error al cargar categorías: '
+                              '$_errorCategorias',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _cargarCategorias,
+                              child: const Text('Reintentar categorías'),
+                            ),
+                          ],
+                        ),
                       ),
+
+                    ValueListenableBuilder<bool>(
+                      valueListenable: _tieneBusquedaNotifier,
+                      builder: (context, tieneTexto, _) {
+                        return TextField(
+                          controller: _busquedaCtrl,
+                          decoration: InputDecoration(
+                            labelText: 'Buscar por descripción o dirección',
+                            prefixIcon: const Icon(Icons.search),
+                            suffixIcon: tieneTexto
+                                ? IconButton(
+                                    icon: const Icon(Icons.clear),
+                                    onPressed: () {
+                                      _busquedaCtrl.clear();
+                                      _cargarSolicitudes();
+                                    },
+                                  )
+                                : null,
+                          ),
+                          onChanged: (_) => _cargarSolicitudes(),
+                          onSubmitted: (_) => _cargarSolicitudes(),
+                        );
+                      },
                     ),
-                    TextButton(
-                      onPressed: _cargarSolicitudes,
-                      child: const Text('Reintentar listado'),
+
+                    const SizedBox(height: 12),
+
+                    Row(
+                      children: [
+                        Expanded(
+                          child: DropdownButtonFormField<EstadoSolicitud?>(
+                            key: const ValueKey('filtro_estado_operador'),
+                            initialValue: _filtroEstado,
+                            isExpanded: true,
+                            decoration: const InputDecoration(
+                              labelText: 'Estado',
+                            ),
+                            items: [
+                              const DropdownMenuItem<EstadoSolicitud?>(
+                                value: null,
+                                child: Text('Todos'),
+                              ),
+                              ...EstadoSolicitud.values.map(
+                                (est) => DropdownMenuItem<EstadoSolicitud?>(
+                                  value: est,
+                                  child: Text(
+                                    _etiquetaEstado(est),
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              setState(() => _filtroEstado = val);
+
+                              _cargarSolicitudes();
+                            },
+                          ),
+                        ),
+
+                        const SizedBox(width: 12),
+
+                        Expanded(
+                          child: DropdownButtonFormField<int?>(
+                            key: ValueKey(valorFiltroCategoria),
+                            initialValue: valorFiltroCategoria,
+                            isExpanded: true,
+                            decoration: InputDecoration(
+                              labelText: 'Categoría',
+                              suffixIcon: _cargandoCategorias
+                                  ? const Padding(
+                                      padding: EdgeInsets.all(12),
+                                      child: SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
+                                      ),
+                                    )
+                                  : null,
+                            ),
+                            items: [
+                              const DropdownMenuItem<int?>(
+                                value: null,
+                                child: Text('Todas'),
+                              ),
+                              ..._categorias.map(
+                                (cat) => DropdownMenuItem<int?>(
+                                  value: cat.id,
+                                  child: Text(
+                                    cat.nombre,
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                ),
+                              ),
+                            ],
+                            onChanged: (val) {
+                              setState(() => _filtroCategoria = val);
+
+                              _cargarSolicitudes();
+                            },
+                          ),
+                        ),
+                      ],
                     ),
+
+                    const SizedBox(height: 16),
+
+                    if (_errorMensaje != null && !_estadoListado.sinConexion)
+                      Padding(
+                        padding: const EdgeInsets.only(bottom: 12),
+                        child: Column(
+                          children: [
+                            Text(
+                              'No se pudo actualizar el listado: '
+                              '$_errorMensaje',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _cargarSolicitudes,
+                              child: const Text('Reintentar listado'),
+                            ),
+                          ],
+                        ),
+                      ),
                   ],
                 ),
               ),
+            ),
+
             Expanded(
+              flex: 2,
               child: _cargando
                   ? const Center(child: CircularProgressIndicator())
                   : _solicitudes.isEmpty
@@ -606,23 +1218,28 @@ class _PanelOperadorState extends State<_PanelOperador> {
                       separatorBuilder: (_, _) => const SizedBox(height: 8),
                       itemBuilder: (context, index) {
                         final s = _solicitudes[index];
+
                         final siguiente = _siguienteEstado(s);
+
                         final categoriaNombre = _nombreCategoria(s.categoriaId);
 
                         return Card(
                           key: ValueKey('solicitud_${s.id}'),
                           child: ListTile(
                             title: Text(
-                              '#${s.id} · $categoriaNombre (${_etiquetaEstado(s.estado)})',
+                              '#${s.id} · $categoriaNombre '
+                              '(${_etiquetaEstado(s.estado)})',
                             ),
                             subtitle: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
                                 Text(s.descripcion),
                                 Text(s.direccion),
+
                                 if (s.cantidadRecolectada != null)
                                   Text(
-                                    'Recolectado: ${s.cantidadRecolectada} kg',
+                                    'Recolectado: '
+                                    '${s.cantidadRecolectada} kg',
                                   ),
                               ],
                             ),
@@ -637,7 +1254,11 @@ class _PanelOperadorState extends State<_PanelOperador> {
                                   )
                                 : siguiente != null
                                 ? FilledButton(
-                                    onPressed: _procesandoAccion
+                                    onPressed:
+                                        _procesandoAccion ||
+                                            _recuperandoConexion ||
+                                            _estadoListado.sinConexion ||
+                                            _errorMensaje != null
                                         ? null
                                         : () => _avanzarEstado(s),
                                     child: Text(_textoAccion(siguiente)),
@@ -648,63 +1269,109 @@ class _PanelOperadorState extends State<_PanelOperador> {
                       },
                     ),
             ),
+
             if (_solicitudSeleccionada != null) ...[
               const Divider(height: 24),
+
               Align(
                 alignment: Alignment.centerLeft,
                 child: Text(
-                  'Historial de solicitud #${_solicitudSeleccionada!.id}',
+                  'Historial de solicitud '
+                  '#${_solicitudSeleccionada!.id}',
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
+
               const SizedBox(height: 8),
-              SizedBox(
-                height: 140,
-                child: _cargandoHistorial
-                    ? const Center(child: CircularProgressIndicator())
-                    : _errorHistorial != null
-                    ? Center(
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Text(
-                              _errorHistorial!,
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                            const SizedBox(height: 6),
-                            TextButton.icon(
-                              onPressed: () => _seleccionarSolicitud(
-                                _solicitudSeleccionada!,
-                              ),
-                              icon: const Icon(Icons.refresh, size: 16),
-                              label: const Text('Reintentar'),
-                            ),
-                          ],
+
+              // ISSUE #40: Historial con aviso independiente.
+              Flexible(
+                flex: 1,
+                child: Column(
+                  children: [
+                    if (_estadoHistorial.sinConexion)
+                      Flexible(
+                        child: SingleChildScrollView(
+                          child: _avisoSinConexion(
+                            recurso: 'Historial',
+                            estado: _estadoHistorial,
+                            reintentar: () {
+                              final seleccionada = _solicitudSeleccionada;
+
+                              if (seleccionada != null) {
+                                _seleccionarSolicitud(seleccionada);
+                              }
+                            },
+                            cargando: _cargandoHistorial,
+                          ),
                         ),
-                      )
-                    : _historialSeleccionado.isEmpty
-                    ? const Center(
-                        child: Text('Sin registros en el historial.'),
-                      )
-                    : ListView.builder(
-                        key: ValueKey(
-                          'historial_${_solicitudSeleccionada!.id}',
-                        ),
-                        itemCount: _historialSeleccionado.length,
-                        itemBuilder: (context, idx) {
-                          final h = _historialSeleccionado[idx];
-                          return ListTile(
-                            dense: true,
-                            title: Text(_etiquetaAccionHistorial(h.accion)),
-                            subtitle: Text(
-                              '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'} → ${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
-                            ),
-                          );
-                        },
                       ),
+
+                    Expanded(
+                      child: _cargandoHistorial
+                          ? const Center(child: CircularProgressIndicator())
+                          : _errorHistorial != null
+                          ? _estadoHistorial.sinConexion
+                                ? const SizedBox.shrink()
+                                : Center(
+                                    child: SingleChildScrollView(
+                                      child: Column(
+                                        mainAxisSize: MainAxisSize.min,
+                                        children: [
+                                          Text(
+                                            _errorHistorial!,
+                                            textAlign: TextAlign.center,
+                                            style: TextStyle(
+                                              color: Theme.of(context)
+                                                  .colorScheme
+                                                  .error,
+                                            ),
+                                          ),
+                                          const SizedBox(height: 6),
+                                          TextButton.icon(
+                                            onPressed: () =>
+                                                _seleccionarSolicitud(
+                                                  _solicitudSeleccionada!,
+                                                ),
+                                            icon: const Icon(
+                                              Icons.refresh,
+                                              size: 16,
+                                            ),
+                                            label: const Text('Reintentar'),
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  )
+                          : _historialSeleccionado.isEmpty
+                          ? const Center(
+                              child: Text('Sin registros en el historial.'),
+                            )
+                          : ListView.builder(
+                              key: ValueKey(
+                                'historial_'
+                                '${_solicitudSeleccionada!.id}',
+                              ),
+                              itemCount: _historialSeleccionado.length,
+                              itemBuilder: (context, idx) {
+                                final h = _historialSeleccionado[idx];
+
+                                return ListTile(
+                                  dense: true,
+                                  title: Text(
+                                    _etiquetaAccionHistorial(h.accion),
+                                  ),
+                                  subtitle: Text(
+                                    '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
+                                    ' → '
+                                    '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ],
           ],
@@ -731,7 +1398,9 @@ class _DialogoCantidadRecolectada extends StatefulWidget {
 class _DialogoCantidadRecolectadaState
     extends State<_DialogoCantidadRecolectada> {
   final TextEditingController _ctrl = TextEditingController();
+
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
+
   bool _enviando = false;
 
   @override
@@ -742,13 +1411,20 @@ class _DialogoCantidadRecolectadaState
 
   void _confirmar() {
     if (_enviando) return;
+
     final form = _formKey.currentState;
+
     if (form != null && form.validate()) {
       final limpio = _ctrl.text.trim().replaceAll(',', '.');
+
       final parsed = double.tryParse(limpio);
+
       if (parsed == null) return;
+
       _enviando = true;
+
       FocusScope.of(context).unfocus();
+
       Navigator.of(context, rootNavigator: true).pop(parsed);
     }
   }
@@ -775,8 +1451,11 @@ class _DialogoCantidadRecolectadaState
         TextButton(
           onPressed: () {
             if (_enviando) return;
+
             _enviando = true;
+
             FocusScope.of(context).unfocus();
+
             Navigator.of(context, rootNavigator: true).pop();
           },
           child: const Text('Cancelar'),

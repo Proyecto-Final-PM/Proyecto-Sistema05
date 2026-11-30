@@ -80,15 +80,19 @@ class ApiService {
   }
 
   // ISSUE #40: Consulta GET que incluye los metadatos.
+  // Permite desactivar la recuperación desde caché cuando
+  // se requiere información confirmada por el servidor.
   Future<ResultadoConsulta<dynamic>> getConMetadatos(
     String endpoint, {
     Map<String, dynamic>? queryParameters,
+    bool permitirCache = true,
   }) async {
     final resultado = await _request(
       'GET',
       endpoint,
       queryParameters: queryParameters,
       incluirMetadatos: true,
+      permitirCache: permitirCache,
     );
 
     return resultado as ResultadoConsulta<dynamic>;
@@ -112,6 +116,7 @@ class ApiService {
     dynamic data,
     Map<String, dynamic>? queryParameters,
     bool incluirMetadatos = false,
+    bool permitirCache = true,
   }) async {
     final session = cache.session;
 
@@ -179,8 +184,10 @@ class ApiService {
       final error = ApiException.fromDio(e);
 
       // ISSUE #40: Recuperar información almacenada únicamente
-      // cuando exista un error de conectividad.
-      if (method == 'GET' &&
+      // cuando exista un error de conectividad y la consulta
+      // permita utilizar la caché.
+      if (permitirCache &&
+          method == 'GET' &&
           read != null &&
           error.esErrorDeConexion &&
           identical(session, cache.session)) {
@@ -213,7 +220,9 @@ class ApiService {
         );
       }
 
-      // Los errores HTTP no deben ocultarse utilizando la caché.
+      // ISSUE #40: Si permitirCache es false, el error de red
+      // se devuelve directamente sin recuperar datos locales.
+      // Los errores HTTP tampoco deben ocultarse con la caché.
       throw error;
     }
   }

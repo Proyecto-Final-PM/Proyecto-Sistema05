@@ -34,15 +34,30 @@ class _ListadoScreenState extends State<ListadoScreen> {
       cooldown: const Duration(seconds: 2),
     );
 
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
       if (!mounted) return;
 
       final solicitudProvider = context.read<SolicitudProvider>();
+      final argumentos = ModalRoute.of(context)?.settings.arguments;
+      final shakeProvider = context.read<ShakeProvider>();
 
+      if (argumentos is Map<String, dynamic>) {
+        final estado = argumentos['estado'] as String?;
+        final cancelada = argumentos['cancelada'] as bool?;
+
+        await solicitudProvider.aplicarFiltrosDashboard(
+          estado: estado,
+          cancelada: cancelada,
+        );
+      } else {
+        await solicitudProvider.cargarSolicitudes();
+      }
+
+      solicitudProvider.cargarCategorias();
       // ISSUE #40: Consultar solicitudes y categorías.
       solicitudProvider.reintentarListado();
 
-      _shakeProvider = context.read<ShakeProvider>();
+      _shakeProvider = shakeProvider;
 
       _shakeProvider!.addListener(_sincronizarDetector);
 

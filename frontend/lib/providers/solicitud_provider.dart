@@ -8,6 +8,7 @@ import '../models/historial.dart';
 import '../models/solicitud.dart';
 import '../services/api_service.dart';
 import '../services/solicitud_service.dart';
+import '../models/enums.dart';
 
 // ISSUE #40: Estado independiente de cada consulta.
 class EstadoConsulta {
@@ -114,6 +115,16 @@ class SolicitudProvider extends ChangeNotifier {
   List<Solicitud> _solicitudes = [];
 
   List<Solicitud> get solicitudes => _solicitudes;
+
+  // Resumen de solicitudes para la pantalla principal.
+  List<Solicitud> _solicitudesResumen = [];
+  List<Solicitud> get solicitudesResumen => _solicitudesResumen;
+
+  bool _cargandoResumen = false;
+  bool get cargandoResumen => _cargandoResumen;
+
+  String? _errorResumen;
+  String? get errorResumen => _errorResumen;
 
   bool _cargandoSolicitudes = false;
 
@@ -325,6 +336,46 @@ class SolicitudProvider extends ChangeNotifier {
     }
   }
 
+  // Cargar solicitudes sin filtros para calcular el resumen principal.
+  Future<void> cargarResumen() async {
+    if (_cargandoResumen) return;
+
+    _cargandoResumen = true;
+    _errorResumen = null;
+    notifyListeners();
+
+    try {
+      _solicitudesResumen = await _solicitudService.listarSolicitudes();
+    } catch (e) {
+      _errorResumen = _mensajeError(e);
+    } finally {
+      _cargandoResumen = false;
+      notifyListeners();
+    }
+  }
+
+  // Contadores del resumen principal.
+  int get totalSolicitudes => _solicitudesResumen.length;
+
+  int get totalSolicitadas => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.solicitada)
+      .length;
+
+  int get totalAceptadas => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.aceptada)
+      .length;
+
+  int get totalEnRecoleccion => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.enRecoleccion)
+      .length;
+
+  int get totalFinalizadas => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.finalizada)
+      .length;
+
+  int get totalCanceladas =>
+      _solicitudesResumen.where((s) => s.cancelada).length;
+
   // Crear solicitud y refrescar el listado.
   Future<bool> crearSolicitud({
     required int categoriaId,
@@ -456,7 +507,19 @@ class SolicitudProvider extends ChangeNotifier {
 
     await cargarSolicitudes();
   }
+  // Aplicar filtros provenientes de las tarjetas del dashboard.
+  Future<void> aplicarFiltrosDashboard({
+    String? estado,
+    bool? cancelada,
+  }) async {
+    _busqueda = '';
+    _estadoFiltro = estado;
+    _categoriaFiltro = null;
+    _canceladaFiltro = cancelada;
 
+    await cargarSolicitudes();
+  }
+  // Cargar categorías.
   // ISSUE #40: Consultar categorías con metadatos.
   Future<void> cargarCategorias() async {
     if (_disposed || _cargandoCategorias) return;

@@ -1,12 +1,15 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
 import '../../models/categoria.dart';
 import '../../models/solicitud.dart';
 import '../../providers/solicitud_provider.dart';
+import '../../services/imagen_service.dart';
 import '../../widgets/boton_formulario.dart';
 import '../../widgets/campo_formulario.dart';
 
@@ -41,6 +44,11 @@ class _FormularioScreenState extends State<FormularioScreen> {
   int? _categoriaSeleccionadaId;
   bool _enviando = false;
   bool _hayErrorValidacion = false;
+
+  final ImagenService _imagenService = ImagenService();
+
+  XFile? _imagenSeleccionada;
+  bool _seleccionandoImagen = false;
 
   bool get _esEdicion => widget.solicitudInicial != null;
   bool get _regresarAlListado => _esEdicion || widget.volverAlListado;
@@ -83,6 +91,38 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
   void _refrescarContador() {
     if (mounted) setState(() {});
+  }
+
+  Future<void> _seleccionarImagen({required bool usarCamara}) async {
+    if (_seleccionandoImagen) return;
+
+    setState(() => _seleccionandoImagen = true);
+
+    try {
+      final imagen = usarCamara
+          ? await _imagenService.tomarFotografia()
+          : await _imagenService.seleccionarGaleria();
+
+      if (!mounted) return;
+
+      if (imagen != null) {
+        setState(() => _imagenSeleccionada = imagen);
+      }
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo seleccionar la imagen: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _seleccionandoImagen = false);
+      }
+    }
+  }
+
+  void _quitarImagen() {
+    setState(() => _imagenSeleccionada = null);
   }
 
   @override
@@ -172,6 +212,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
       _latitudCtrl.clear();
       _longitudCtrl.clear();
       _categoriaSeleccionadaId = null;
+      _imagenSeleccionada = null;
       _hayErrorValidacion = false;
     });
     _formKey.currentState?.reset();
@@ -747,51 +788,109 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               borderRadius: BorderRadius.circular(12),
                               border: Border.all(color: bordeTarjeta),
                             ),
-                            child: Row(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                Container(
-                                  padding: const EdgeInsets.all(8),
-                                  decoration: BoxDecoration(
-                                    color: scheme.primary.withValues(
-                                      alpha: isDark ? 0.2 : 0.12,
+                                Row(
+                                  children: [
+                                    Icon(
+                                      Icons.camera_alt_outlined,
+                                      color: scheme.primary,
                                     ),
-                                    borderRadius: BorderRadius.circular(10),
-                                  ),
-                                  child: Icon(
-                                    Icons.camera_alt_outlined,
-                                    color: scheme.primary,
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment:
-                                        CrossAxisAlignment.start,
-                                    children: [
-                                      Text(
+                                    const SizedBox(width: 10),
+                                    Expanded(
+                                      child: Text(
                                         'Evidencia fotográfica',
                                         style: textTheme.titleSmall?.copyWith(
                                           fontWeight: FontWeight.w600,
                                         ),
                                       ),
-                                      Text(
-                                        'Disponible en la siguiente fase',
-                                        style: textTheme.bodySmall?.copyWith(
-                                          color: scheme.onSurfaceVariant,
+                                    ),
+                                  ],
+                                ),
+                                const SizedBox(height: 12),
+
+                                if (_imagenSeleccionada != null) ...[
+                                  FutureBuilder<Uint8List>(
+                                    future: _imagenSeleccionada!.readAsBytes(),
+                                    builder: (context, snapshot) {
+                                      if (snapshot.connectionState ==
+                                          ConnectionState.waiting) {
+                                        return const Center(
+                                          child: CircularProgressIndicator(),
+                                        );
+                                      }
+
+                                      if (snapshot.hasError ||
+                                          !snapshot.hasData) {
+                                        return const Text(
+                                          'No se pudo mostrar la imagen.',
+                                        );
+                                      }
+
+                                      return ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.memory(
+                                          snapshot.data!,
+                                          height: 190,
+                                          width: double.infinity,
+                                          fit: BoxFit.cover,
                                         ),
+                                      );
+                                    },
+                                  ),
+                                  const SizedBox(height: 10),
+                                  Align(
+                                    alignment: Alignment.centerRight,
+                                    child: TextButton.icon(
+                                      onPressed: _quitarImagen,
+                                      icon: const Icon(Icons.delete_outline),
+                                      label: const Text('Quitar fotografía'),
+                                    ),
+                                  ),
+                                ] else
+                                  Text(
+                                    'Agrega una fotografía del material que deseas reciclar.',
+                                    style: textTheme.bodySmall?.copyWith(
+                                      color: scheme.onSurfaceVariant,
+                                    ),
+                                  ),
+
+                                const SizedBox(height: 12),
+
+                                Wrap(
+                                  spacing: 10,
+                                  runSpacing: 10,
+                                  children: [
+                                    OutlinedButton.icon(
+                                      onPressed: _seleccionandoImagen
+                                          ? null
+                                          : () => _seleccionarImagen(
+                                              usarCamara: true,
+                                            ),
+                                      icon: const Icon(
+                                        Icons.camera_alt_outlined,
                                       ),
-                                    ],
-                                  ),
+                                      label: const Text('Tomar foto'),
+                                    ),
+                                    OutlinedButton.icon(
+                                      onPressed: _seleccionandoImagen
+                                          ? null
+                                          : () => _seleccionarImagen(
+                                              usarCamara: false,
+                                            ),
+                                      icon: const Icon(
+                                        Icons.photo_library_outlined,
+                                      ),
+                                      label: const Text('Galería'),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                OutlinedButton.icon(
-                                  onPressed: null,
-                                  icon: const Icon(
-                                    Icons.add_a_photo_outlined,
-                                    size: 18,
-                                  ),
-                                  label: const Text('Agregar foto'),
-                                ),
+
+                                if (_seleccionandoImagen) ...[
+                                  const SizedBox(height: 10),
+                                  const LinearProgressIndicator(),
+                                ],
                               ],
                             ),
                           ),

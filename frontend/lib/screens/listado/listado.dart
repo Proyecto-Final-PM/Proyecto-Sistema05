@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
+import '../../core/breakpoints.dart';
 import '../../models/solicitud.dart';
 import '../../models/enums.dart';
 import '../../models/usuario.dart';
@@ -11,6 +12,7 @@ import '../../providers/solicitud_provider.dart';
 import '../formulario/formulario.dart';
 import '../../providers/shake_provider.dart';
 import '../../services/shake_detector.dart';
+import '../../widgets/contenedor_adaptable.dart';
 
 class ListadoScreen extends StatefulWidget {
   const ListadoScreen({super.key});
@@ -118,9 +120,17 @@ class _ListadoScreenState extends State<ListadoScreen> {
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;
 
-    return Scaffold(
+    return ContenedorAdaptable(
+      mostrarNavegacionPrincipal: true,
+      indiceSeleccionado: 1,
+      anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
-        title: const Text('Solicitudes'),
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Solicitudes',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         centerTitle: false,
         actions: [
           // ISSUE #40: Actualización manual.
@@ -128,6 +138,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
             builder: (context, provider, child) {
               return IconButton(
                 tooltip: 'Actualizar',
+                visualDensity: VisualDensity.compact,
                 onPressed: provider.cargandoSolicitudes
                     ? null
                     : provider.reintentarListado,
@@ -142,39 +153,34 @@ class _ListadoScreenState extends State<ListadoScreen> {
         icon: const Icon(Icons.add),
         label: const Text('Nueva solicitud'),
       ),
-      body: Consumer<SolicitudProvider>(
+      child: Consumer<SolicitudProvider>(
         builder: (context, provider, child) {
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 1000),
-              child: Padding(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  children: [
-                    // ISSUE #40: Permitir desplazamiento
-                    // de los filtros y avisos.
-                    Flexible(
-                      flex: 2,
-                      child: SingleChildScrollView(
-                        child: Column(
-                          children: [
-                            _construirAvisos(provider),
-                            _construirBusqueda(provider),
-                            const SizedBox(height: 12),
-                            _construirFiltros(provider),
-                            const SizedBox(height: 16),
-                          ],
-                        ),
-                      ),
+          return Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              children: [
+                // ISSUE #40: Permitir desplazamiento
+                // de los filtros y avisos.
+                Flexible(
+                  flex: 2,
+                  child: SingleChildScrollView(
+                    child: Column(
+                      children: [
+                        _construirAvisos(provider),
+                        _construirBusqueda(provider),
+                        const SizedBox(height: 12),
+                        _construirFiltros(provider),
+                        const SizedBox(height: 16),
+                      ],
                     ),
-
-                    Expanded(
-                      flex: 3,
-                      child: _construirContenido(provider, usuario),
-                    ),
-                  ],
+                  ),
                 ),
-              ),
+
+                Expanded(
+                  flex: 3,
+                  child: _construirContenido(provider, usuario),
+                ),
+              ],
             ),
           );
         },

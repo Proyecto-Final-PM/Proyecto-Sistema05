@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../screens/admin_operador/operador.dart';
-import '../screens/administracion/administracion.dart';
 import '../screens/detalle/detalle.dart';
 import '../screens/formulario/formulario.dart';
 import '../screens/listado/listado.dart';
@@ -29,7 +28,7 @@ class AppRoutes {
       listado: (context) => const ListadoScreen(),
       detalle: (context) => const DetalleScreen(),
       formulario: (context) => const FormularioScreen(),
-      administracion: (context) => const AdministracionScreen(),
+      administracion: (context) => const AdminOperadorScreen(),
       adminOperador: (context) => const AdminOperadorScreen(),
       perfil: (context) => const PerfilScreen(),
     };

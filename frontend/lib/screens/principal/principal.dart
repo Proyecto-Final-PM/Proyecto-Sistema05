@@ -1,12 +1,12 @@
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
 import '../../core/app_routes.dart';
+import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
-import '../../models/usuario.dart';
+import '../../widgets/contenedor_adaptable.dart';
 
 class PrincipalScreen extends StatefulWidget {
   const PrincipalScreen({super.key});
@@ -16,6 +16,8 @@ class PrincipalScreen extends StatefulWidget {
 }
 
 class _PrincipalScreenState extends State<PrincipalScreen> {
+  int _indiceActual = 0;
+
   @override
   void initState() {
     super.initState();
@@ -27,46 +29,148 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
     });
   }
 
-@override
+  List<DestinoNavegacion> _obtenerDestinos(RolUsuario? rol) {
+    final destinos = <DestinoNavegacion>[
+      const DestinoNavegacion(
+        etiqueta: 'Inicio',
+        icono: Icons.home_outlined,
+        iconoSeleccionado: Icons.home,
+      ),
+      const DestinoNavegacion(
+        etiqueta: 'Listado',
+        icono: Icons.list_alt_outlined,
+        iconoSeleccionado: Icons.list_alt,
+      ),
+      const DestinoNavegacion(
+        etiqueta: 'Nueva',
+        icono: Icons.add_circle_outline,
+        iconoSeleccionado: Icons.add_circle,
+      ),
+      const DestinoNavegacion(
+        etiqueta: 'Perfil',
+        icono: Icons.person_outline,
+        iconoSeleccionado: Icons.person,
+      ),
+    ];
+
+    if (rol == RolUsuario.operador) {
+      destinos.add(
+        const DestinoNavegacion(
+          etiqueta: 'Admin',
+          icono: Icons.admin_panel_settings_outlined,
+          iconoSeleccionado: Icons.admin_panel_settings,
+        ),
+      );
+    }
+
+    destinos.add(
+      const DestinoNavegacion(
+        etiqueta: 'Salir',
+        icono: Icons.logout_outlined,
+        iconoSeleccionado: Icons.logout,
+      ),
+    );
+
+    return destinos;
+  }
+
+  Future<void> _cerrarSesion() async {
+    await context.read<AuthProvider>().logout();
+
+    if (!mounted) return;
+
+    Navigator.pushNamedAndRemoveUntil(
+      context,
+      AppRoutes.login,
+      (route) => false,
+    );
+  }
+
+  Future<void> _alSeleccionarDestino(int indice, RolUsuario? rol) async {
+    final esOperador = rol == RolUsuario.operador;
+    final indiceSalir = esOperador ? 5 : 4;
+
+    if (indice == indiceSalir) {
+      await _cerrarSesion();
+      return;
+    }
+
+    if (indice == 0) {
+      setState(() => _indiceActual = 0);
+      return;
+    }
+
+    if (indice == 1) {
+      Navigator.pushNamed(
+        context,
+        AppRoutes.listado,
+        arguments: {
+          'estado': null,
+          'cancelada': null,
+        },
+      );
+      return;
+    }
+
+    if (indice == 2) {
+      Navigator.pushNamed(context, AppRoutes.formulario);
+      return;
+    }
+
+    if (indice == 3) {
+      Navigator.pushNamed(context, AppRoutes.perfil);
+      return;
+    }
+
+    if (esOperador && indice == 4) {
+      Navigator.pushNamed(context, AppRoutes.administracion);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;
     final provider = context.watch<SolicitudProvider>();
+    final destinos = _obtenerDestinos(usuario?.rol);
+    final indiceSeguro = _indiceActual < destinos.length ? _indiceActual : 0;
 
-    return Scaffold(
+    return ContenedorAdaptable(
       appBar: AppBar(
-        title: const Text('Pantalla Principal'),
+        title: const Text(
+          'Pantalla Principal',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
-      body: Center(
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 1100),
-          child: Padding(
-            padding: const EdgeInsets.all(20),
-            child: SingleChildScrollView(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    '¡Hola, ${usuario?.nombre ?? 'Usuario'}!',
-                    style: Theme.of(context).textTheme.headlineMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    'Rol: ${usuario?.rol.etiquetaVisible ?? 'Usuario'}',
-                  ),
-                  const SizedBox(height: 24),
-                  if (provider.cargandoResumen)
-                    const Center(
-                      child: CircularProgressIndicator(),
-                    )
-                  else if (provider.errorResumen != null)
-                    _construirError(provider)
-                  else
-                    _construirResumen(provider),
-                  const SizedBox(height: 24),
-                  _construirAcciones(usuario),
-                ],
+      destinos: destinos,
+      indiceSeleccionado: indiceSeguro,
+      onSeleccionarDestino: (indice) =>
+          _alSeleccionarDestino(indice, usuario?.rol),
+      anchoMaximo: Breakpoints.anchoMaximoContenido,
+      child: Padding(
+        padding: const EdgeInsets.all(20),
+        child: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '¡Hola, ${usuario?.nombre ?? 'Usuario'}!',
+                style: Theme.of(context).textTheme.headlineMedium,
               ),
-            ),
+              const SizedBox(height: 8),
+              Text(
+                'Rol: ${usuario?.rol.etiquetaVisible ?? 'Usuario'}',
+              ),
+              const SizedBox(height: 24),
+              if (provider.cargandoResumen)
+                const Center(
+                  child: CircularProgressIndicator(),
+                )
+              else if (provider.errorResumen != null)
+                _construirError(provider)
+              else
+                _construirResumen(provider),
+            ],
           ),
         ),
       ),
@@ -162,7 +266,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                 crossAxisCount: columnas,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: columnas == 1 ? 3.2 : 2.2,
+                childAspectRatio: columnas == 1 ? 2.5 : 2.2,
               ),
               itemBuilder: (context, index) {
                 final tarjeta = tarjetas[index];
@@ -205,11 +309,11 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
           );
         },
         child: Padding(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(14),
           child: Row(
             children: [
               Container(
-                padding: const EdgeInsets.all(12),
+                padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
@@ -217,10 +321,10 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                 child: Icon(
                   icono,
                   color: color,
-                  size: 28,
+                  size: 26,
                 ),
               ),
-              const SizedBox(width: 16),
+              const SizedBox(width: 14),
               Expanded(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
@@ -228,11 +332,15 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                   children: [
                     Text(
                       titulo,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 4),
+                    const SizedBox(height: 2),
                     Text(
                       cantidad.toString(),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
                       style: Theme.of(context).textTheme.headlineMedium?.copyWith(
                             fontWeight: FontWeight.bold,
                           ),
@@ -245,98 +353,6 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
           ),
         ),
       ),
-    );
-  }
-
-  Widget _construirAcciones(Usuario? usuario) {
-    final acciones = [
-      (
-        'Nueva solicitud',
-        Icons.add_circle_outline,
-        AppRoutes.formulario,
-      ),
-      (
-        'Ver todas las solicitudes',
-        Icons.list_alt,
-        AppRoutes.listado,
-      ),
-      (
-        'Mi perfil',
-        Icons.person_outline,
-        AppRoutes.perfil,
-      ),
-    ];
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Acciones rápidas',
-          style: Theme.of(context).textTheme.titleLarge,
-        ),
-        const SizedBox(height: 16),
-        Wrap(
-          spacing: 12,
-          runSpacing: 12,
-          children: acciones.map((accion) {
-            return SizedBox(
-              width: 220,
-              child: OutlinedButton.icon(
-                onPressed: () {
-                  if (accion.$3 == AppRoutes.listado) {
-                    Navigator.pushNamed(
-                      context,
-                      AppRoutes.listado,
-                      arguments: {
-                        'estado': null,
-                        'cancelada': null,
-                      },
-                    );
-                  } else {
-                    Navigator.pushNamed(context, accion.$3);
-                  }
-                },
-                icon: Icon(accion.$2),
-                label: Text(accion.$1),
-              ),
-            );
-          }).toList(),
-        ),
-        const SizedBox(height: 16),
-        if (usuario?.rol == RolUsuario.operador)
-          SizedBox(
-            width: 220,
-            child: OutlinedButton.icon(
-              onPressed: () {
-                Navigator.pushNamed(
-                  context,
-                  AppRoutes.administracion,
-                );
-              },
-              icon: const Icon(Icons.admin_panel_settings_outlined),
-              label: const Text('Administración'),
-            ),
-          ),
-        const SizedBox(height: 16),
-        SizedBox(
-          width: 220,
-          child: OutlinedButton.icon(
-            onPressed: () async {
-              await context.read<AuthProvider>().logout();
-
-              if (!mounted) return;
-
-              Navigator.pushNamedAndRemoveUntil(
-                context,
-                AppRoutes.login,
-                (route) => false,
-              );
-            },
-            icon: const Icon(Icons.logout),
-            label: const Text('Cerrar sesión'),
-          ),
-        ),
-      ],
     );
   }
 }

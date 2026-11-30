@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 
 import 'dart:async';
 
+import '../../core/breakpoints.dart';
 import '../../models/categoria.dart';
 import '../../models/enums.dart';
 import '../../models/historial.dart';
@@ -11,6 +12,7 @@ import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
 import '../../services/operador.dart';
 import '../../services/conectividad_service.dart';
+import '../../widgets/contenedor_adaptable.dart';
 
 class AdminOperadorScreen extends StatelessWidget {
   const AdminOperadorScreen({super.key, this.servicio});
@@ -1010,12 +1012,23 @@ class _PanelOperadorState extends State<_PanelOperador> {
         ? _filtroCategoria
         : null;
 
-    return Scaffold(
+    return ContenedorAdaptable(
+      mostrarNavegacionPrincipal: true,
+      indiceSeleccionado: 1,
+      anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
-        title: const Text('Administración y Seguimiento'),
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Administración y Seguimiento',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(fontSize: 18),
+        ),
         actions: [
           IconButton(
             tooltip: 'Actualizar',
+            padding: EdgeInsets.zero,
+            constraints: const BoxConstraints.tightFor(width: 40, height: 40),
             onPressed: _cargando || _cargandoCategorias
                 ? null
                 : _reintentarConexion,
@@ -1023,7 +1036,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
           ),
         ],
       ),
-      body: Padding(
+      child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           children: [

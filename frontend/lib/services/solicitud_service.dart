@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:dio/dio.dart';
+import 'package:image_picker/image_picker.dart';
+
 import '../core/api_config.dart';
 import '../models/categoria.dart';
 import '../models/evidencia.dart';
@@ -13,6 +16,23 @@ class SolicitudService {
   // ISSUE #40: Permite inyectar ApiService para realizar pruebas.
   SolicitudService({ApiService? apiService})
     : _apiService = apiService ?? ApiService();
+
+  // Subir una fotografía como evidencia de una solicitud.
+  Future<dynamic> subirEvidencia({
+    required int solicitudId,
+    required XFile imagen,
+  }) async {
+    final bytes = await imagen.readAsBytes();
+
+    final formulario = FormData.fromMap({
+      'imagen': MultipartFile.fromBytes(bytes, filename: imagen.name),
+    });
+
+    return _apiService.postMultipart(
+      '/solicitudes/$solicitudId/evidencias',
+      data: formulario,
+    );
+  }
 
   // ISSUE #40: Convierte los datos conservando los metadatos.
   ResultadoConsulta<T> _convertirResultado<T>(

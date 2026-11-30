@@ -102,6 +102,16 @@ class ApiService {
     return _request('POST', endpoint, data: data);
   }
 
+  Future<dynamic> postMultipart(String endpoint, {required FormData data}) {
+    return _request(
+      'POST',
+      endpoint,
+      data: data,
+      contentType: Headers.multipartFormDataContentType,
+      permitirCache: false,
+    );
+  }
+
   Future<dynamic> put(String endpoint, {dynamic data}) {
     return _request('PUT', endpoint, data: data);
   }
@@ -117,6 +127,7 @@ class ApiService {
     Map<String, dynamic>? queryParameters,
     bool incluirMetadatos = false,
     bool permitirCache = true,
+    String? contentType,
   }) async {
     final session = cache.session;
 
@@ -129,7 +140,7 @@ class ApiService {
         endpoint,
         data: data,
         queryParameters: queryParameters,
-        options: Options(method: method),
+        options: Options(method: method, contentType: contentType),
       );
 
       // ISSUE #40: Evitar entregar datos de una sesión anterior.
@@ -234,6 +245,16 @@ class ApiService {
   ) async {
     if (method == 'POST' && endpoint == '/solicitudes') {
       await cache.invalidateSolicitudes(session);
+    }
+
+    // Invalidar la solicitud cuando se registra una evidencia.
+    if (method == 'POST') {
+      final match = RegExp(r'^/solicitudes/([1-9][0-9]*)/evidencias$')
+          .firstMatch(endpoint);
+
+      if (match != null) {
+        await cache.invalidateSolicitudes(session, id: int.parse(match[1]!));
+      }
     }
 
     if (method == 'PUT' || method == 'PATCH') {

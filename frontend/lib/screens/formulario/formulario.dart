@@ -49,7 +49,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
   XFile? _imagenSeleccionada;
   bool _seleccionandoImagen = false;
-
+  int? _solicitudCreadaId;
+  String? _errorEvidencia;
+  bool _subiendoEvidencia = false;
   bool get _esEdicion => widget.solicitudInicial != null;
   bool get _regresarAlListado => _esEdicion || widget.volverAlListado;
 
@@ -106,7 +108,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
       if (!mounted) return;
 
       if (imagen != null) {
-        setState(() => _imagenSeleccionada = imagen);
+        setState(() {
+          _imagenSeleccionada = imagen;
+          _errorEvidencia = null;
+        });
       }
     } catch (e) {
       if (!mounted) return;
@@ -122,7 +127,61 @@ class _FormularioScreenState extends State<FormularioScreen> {
   }
 
   void _quitarImagen() {
-    setState(() => _imagenSeleccionada = null);
+    setState(() {
+      _imagenSeleccionada = null;
+      _errorEvidencia = null;
+    });
+  }
+
+  // Subir la fotografía de una solicitud ya creada.
+  Future<bool> _subirEvidenciaPendiente() async {
+    final solicitudId = _solicitudCreadaId;
+    final imagen = _imagenSeleccionada;
+
+    if (solicitudId == null || imagen == null) {
+      setState(() {
+        _errorEvidencia = 'Selecciona una fotografía para continuar.';
+      });
+      return false;
+    }
+
+    setState(() {
+      _subiendoEvidencia = true;
+      _errorEvidencia = null;
+    });
+
+    try {
+      final provider = context.read<SolicitudProvider>();
+
+      final subidaCorrecta = await provider.subirEvidencia(
+        solicitudId: solicitudId,
+        imagen: imagen,
+      );
+
+      if (!mounted) return false;
+
+      if (!subidaCorrecta) {
+        setState(() {
+          _errorEvidencia =
+              provider.errorSolicitudes ?? 'No se pudo subir la fotografía.';
+        });
+        return false;
+      }
+
+      return true;
+    } catch (e) {
+      if (!mounted) return false;
+
+      setState(() {
+        _errorEvidencia = e.toString();
+      });
+
+      return false;
+    } finally {
+      if (mounted) {
+        setState(() => _subiendoEvidencia = false);
+      }
+    }
   }
 
   @override
@@ -220,13 +279,73 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
   Future<void> _guardarSolicitud() async {
     if (_enviando) return;
+
     final provider = context.read<SolicitudProvider>();
+
+    // Si la solicitud ya existe, solamente se reintenta la evidencia.
+    if (_solicitudCreadaId != null) {
+      if (_imagenSeleccionada == null) {
+        setState(() {
+          _errorEvidencia = 'Selecciona una fotografía para continuar.';
+        });
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Selecciona una fotografía para subir la evidencia.'),
+          ),
+        );
+        return;
+      }
+
+      setState(() => _enviando = true);
+
+      try {
+        final subidaCorrecta = await _subirEvidenciaPendiente();
+
+        if (!mounted) return;
+
+        if (!subidaCorrecta) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                _errorEvidencia ?? 'No se pudo subir la fotografía.',
+              ),
+            ),
+          );
+          return;
+        }
+
+        if (_regresarAlListado) {
+          Navigator.pop(context, true);
+          return;
+        }
+
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            behavior: SnackBarBehavior.floating,
+            content: Text('Solicitud y fotografía registradas correctamente.'),
+          ),
+        );
+
+        unawaited(Navigator.pushReplacementNamed(context, AppRoutes.listado));
+      } finally {
+        if (mounted) {
+          setState(() => _enviando = false);
+        }
+      }
+
+      return;
+    }
+
     final categoria = _categoriaValida(provider);
     final esValido = _formKey.currentState!.validate();
+
     setState(() => _hayErrorValidacion = !esValido);
 
     if (!esValido) {
       final isDark = Theme.of(context).brightness == Brightness.dark;
+
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           behavior: SnackBarBehavior.floating,
@@ -253,6 +372,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final latitud = double.tryParse(
       _latitudCtrl.text.trim().replaceAll(',', '.'),
     );
+
     final longitud = double.tryParse(
       _longitudCtrl.text.trim().replaceAll(',', '.'),
     );
@@ -273,23 +393,44 @@ class _FormularioScreenState extends State<FormularioScreen> {
       final descripcion = _descripcionCtrl.text.trim();
       final direccion = _direccionCtrl.text.trim();
 
-      final ok = _esEdicion
-          ? await provider.actualizarSolicitud(
-              id: widget.solicitudInicial!.id,
-              categoriaId: categoriaId,
-              descripcion: descripcion,
-              direccion: direccion,
-              latitud: latitud,
-              longitud: longitud,
-            )
-          : await provider.crearSolicitud(
-              categoriaId: categoriaId,
-              descripcion: descripcion,
-              direccion: direccion,
-              latitud: latitud,
-              longitud: longitud,
-              refrescarListado: widget.volverAlListado,
-            );
+      bool ok;
+
+      if (_esEdicion) {
+        ok = await provider.actualizarSolicitud(
+          id: widget.solicitudInicial!.id,
+          categoriaId: categoriaId,
+          descripcion: descripcion,
+          direccion: direccion,
+          latitud: latitud,
+          longitud: longitud,
+        );
+      } else if (_imagenSeleccionada != null) {
+        // Crear la solicitud y conservar su ID antes de subir la imagen.
+        final solicitud = await provider.crearSolicitudConResultado(
+          categoriaId: categoriaId,
+          descripcion: descripcion,
+          direccion: direccion,
+          latitud: latitud,
+          longitud: longitud,
+          refrescarListado: widget.volverAlListado,
+        );
+
+        ok = solicitud != null;
+
+        if (solicitud != null) {
+          _solicitudCreadaId = solicitud.id;
+        }
+      } else {
+        // Creación normal, sin fotografía.
+        ok = await provider.crearSolicitud(
+          categoriaId: categoriaId,
+          descripcion: descripcion,
+          direccion: direccion,
+          latitud: latitud,
+          longitud: longitud,
+          refrescarListado: widget.volverAlListado,
+        );
+      }
 
       if (!mounted) return;
 
@@ -305,23 +446,44 @@ class _FormularioScreenState extends State<FormularioScreen> {
         return;
       }
 
+      // Subir evidencia solamente para una solicitud nueva.
+      if (!_esEdicion && _solicitudCreadaId != null) {
+        final subidaCorrecta = await _subirEvidenciaPendiente();
+
+        if (!mounted) return;
+
+        if (!subidaCorrecta) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              behavior: SnackBarBehavior.floating,
+              content: Text(
+                _errorEvidencia ??
+                    'La solicitud se creó, pero falló la fotografía.',
+              ),
+            ),
+          );
+          return;
+        }
+      }
+
       if (_regresarAlListado) {
         Navigator.pop(context, true);
         return;
       }
 
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
+        const SnackBar(
           behavior: SnackBarBehavior.floating,
           content: Row(
             children: [
-              const Icon(Icons.check_circle_outline),
-              const SizedBox(width: 10),
+              Icon(Icons.check_circle_outline),
+              SizedBox(width: 10),
               Expanded(child: Text('Solicitud registrada correctamente.')),
             ],
           ),
         ),
       );
+
       unawaited(Navigator.pushReplacementNamed(context, AppRoutes.listado));
     } finally {
       if (mounted) {
@@ -898,20 +1060,42 @@ class _FormularioScreenState extends State<FormularioScreen> {
                           const SizedBox(height: 22),
 
                           BotonPrimarioFormulario(
-                            texto: _enviando
+                            texto: _subiendoEvidencia
+                                ? 'Subiendo fotografía...'
+                                : _enviando
                                 ? 'Guardando...'
-                                : (_esEdicion
-                                      ? 'Guardar cambios'
-                                      : 'Crear solicitud'),
-                            icono: _esEdicion
+                                : _solicitudCreadaId != null
+                                ? 'Reintentar subida'
+                                : _esEdicion
+                                ? 'Guardar cambios'
+                                : 'Crear solicitud',
+                            icono: _solicitudCreadaId != null
+                                ? Icons.refresh
+                                : _esEdicion
                                 ? Icons.save_outlined
                                 : Icons.add_circle_outline,
-                            cargando: _enviando,
+                            cargando: _enviando || _subiendoEvidencia,
                             onPressed:
                                 _categoriaValida(solicitudProvider) == null
                                 ? null
                                 : _guardarSolicitud,
                           ),
+                          if (_errorEvidencia != null) ...[
+                            const SizedBox(height: 10),
+                            Text(
+                              'La solicitud ya fue creada, pero no se pudo subir la fotografía. '
+                              'Puedes seleccionar otra imagen o reintentar.',
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                            Text(
+                              _errorEvidencia!,
+                              style: TextStyle(
+                                color: Theme.of(context).colorScheme.error,
+                              ),
+                            ),
+                          ],
                           const SizedBox(height: 10),
                           BotonSecundarioFormulario(
                             texto: _regresarAlListado

@@ -125,7 +125,12 @@ class _ListadoScreenState extends State<ListadoScreen> {
       indiceSeleccionado: 1,
       anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
-        title: const Text('Solicitudes'),
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Solicitudes',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
         centerTitle: false,
         actions: [
           // ISSUE #40: Actualización manual.
@@ -133,6 +138,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
             builder: (context, provider, child) {
               return IconButton(
                 tooltip: 'Actualizar',
+                visualDensity: VisualDensity.compact,
                 onPressed: provider.cargandoSolicitudes
                     ? null
                     : provider.reintentarListado,

@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
-import '../../core/app_routes.dart';
+import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/theme_provider.dart';
 import '../../providers/shake_provider.dart';
+import '../../widgets/contenedor_adaptable.dart';
 
 class PerfilScreen extends StatelessWidget {
   const PerfilScreen({super.key});
@@ -24,11 +25,19 @@ class PerfilScreen extends StatelessWidget {
       );
     }
 
-    return Scaffold(
+    return ContenedorAdaptable(
+      mostrarNavegacionPrincipal: true,
+      indiceSeleccionado: 3,
+      anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
-        title: const Text('Mi perfil'),
+        automaticallyImplyLeading: false,
+        title: const Text(
+          'Mi perfil',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
       ),
-      body: Center(
+      child: Center(
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 650),
           child: ListView(
@@ -133,36 +142,6 @@ class PerfilScreen extends StatelessWidget {
                     shakeProvider.cambiarEstado(value);
                   },
                 ),
-              ),
-              const SizedBox(height: 24),
-              OutlinedButton.icon(
-                onPressed: () {
-                  Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.principal,
-                    (route) => false,
-                  );
-                },
-                icon: const Icon(Icons.home_outlined),
-                label: const Text('Volver a principal'),
-              ),
-
-              const SizedBox(height: 12),
-
-              ElevatedButton.icon(
-                onPressed: () async {
-                  await context.read<AuthProvider>().logout();
-
-                  if (!context.mounted) return;
-
-                  Navigator.pushNamedAndRemoveUntil(
-                    context,
-                    AppRoutes.login,
-                    (route) => false,
-                  );
-                },
-                icon: const Icon(Icons.logout),
-                label: const Text('Cerrar sesión'),
               ),
 
               const SizedBox(height: 20),

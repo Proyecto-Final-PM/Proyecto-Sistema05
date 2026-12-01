@@ -1498,6 +1498,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                       : 'Usar mi ubicación',
                                 ),
                               )
+                              ),  
                             ),
                             const SizedBox(height: 12),
                             CampoFormulario(

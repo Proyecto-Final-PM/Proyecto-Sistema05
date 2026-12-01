@@ -1,5 +1,6 @@
 const pool = require('../config/db');
 const historialService = require('./historial.service');
+const { registrarError } = require('../utils/logger');
 
 // Crear errores controlados para que el controlador responda según el contrato.
 function crearError(status, mensaje) {
@@ -158,7 +159,7 @@ async function crear(datos, usuarioId) {
         try {
             await conexion.rollback();
         } catch (errorRollback) {
-            console.error('Error al revertir la transacción:', errorRollback);
+            registrarError('Solicitudes: no fue posible revertir la transacción.');
         }
 
         throw error;
@@ -234,7 +235,7 @@ async function actualizar(id, datos, usuarioId) {
         try {
             await conexion.rollback();
         } catch (errorRollback) {
-            console.error('Error al revertir la transacción:', errorRollback);
+            registrarError('Solicitudes: no fue posible revertir la transacción.');
         }
 
         throw error;
@@ -300,7 +301,7 @@ async function cancelar(id, usuarioId) {
         try {
             await conexion.rollback();
         } catch (errorRollback) {
-            console.error('Error al revertir la transacción:', errorRollback);
+            registrarError('Solicitudes: no fue posible revertir la transacción.');
         }
 
         throw error;
@@ -433,7 +434,7 @@ async function actualizarEstado(id, estadoNuevo, cantidadRecolectada, usuarioId)
         try {
             await conexion.rollback();
         } catch (errorRollback) {
-            console.error('Error al revertir la transacción:', errorRollback);
+            registrarError('Solicitudes: no fue posible revertir la transacción.');
         }
 
         throw error;

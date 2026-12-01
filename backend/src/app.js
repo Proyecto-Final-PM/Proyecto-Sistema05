@@ -7,10 +7,11 @@ const solicitudesRoutes = require('./routes/solicitudes.routes');
 const { rutaNoEncontrada, manejarErrores } = require('./middlewares/errorHandler');
 const categoriasRoutes = require('./routes/categorias.routes');
 const evidenciasRoutes = require('./routes/evidencias.routes');
+const { registrarError } = require('./utils/logger');
 
 const app = express();
 
-// Orígenes autorizados mediante variables de entorno
+// Orígenes autorizados mediante variables de entorno.
 const origenesPermitidos = (process.env.CORS_ORIGIN || '')
     .split(',')
     .map(origen => origen.trim())
@@ -19,17 +20,17 @@ const origenesPermitidos = (process.env.CORS_ORIGIN || '')
 const opcionesCors = {
     origin: (origin, callback) => {
         // Permitir clientes sin encabezado Origin,
-        // como Postman y aplicaciones móviles nativas
+        // como Postman y aplicaciones móviles nativas.
         if (!origin) {
             return callback(null, true);
         }
 
-        // Verificar si el origen está autorizado
+        // Verificar si el origen está autorizado.
         if (origenesPermitidos.includes(origin)) {
             return callback(null, true);
         }
 
-        // No proporcionar permisos CORS al origen
+        // No proporcionar permisos CORS al origen.
         return callback(null, false);
     }
 };
@@ -40,7 +41,7 @@ app.use(express.json());
 app.use('/api/categorias', categoriasRoutes);
 app.use('/api', evidenciasRoutes);
 
-// Estado general de la API
+// Estado general de la API.
 app.get('/api/health', (req, res) => {
     res.json({
         status: 'ok',
@@ -48,7 +49,7 @@ app.get('/api/health', (req, res) => {
     });
 });
 
-// Estado de la conexión con MySQL
+// Estado de la conexión con MySQL.
 app.get('/api/health/db', async (req, res) => {
     try {
         await db.query('SELECT 1');
@@ -58,7 +59,8 @@ app.get('/api/health/db', async (req, res) => {
             message: 'Conexión con la base de datos establecida correctamente'
         });
     } catch (error) {
-        console.error('Error al conectar con MySQL:', error.message);
+        // Evitar la exposición de información interna.
+        registrarError('[MySQL] No fue posible verificar la conexión.');
 
         res.status(503).json({
             status: 'error',
@@ -67,16 +69,16 @@ app.get('/api/health/db', async (req, res) => {
     }
 });
 
-// Rutas de prueba
+// Rutas de prueba.
 if (process.env.NODE_ENV !== 'production') {
     app.use('/api/prueba', pruebaRoutes);
 }
 
-// Rutas de autenticación
+// Rutas de autenticación.
 app.use('/api/auth', authRoutes);
 app.use('/api/solicitudes', solicitudesRoutes);
 
-// Manejo de errores
+// Manejo de errores.
 app.use(rutaNoEncontrada);
 app.use(manejarErrores);
 

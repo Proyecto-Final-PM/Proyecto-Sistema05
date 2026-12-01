@@ -43,12 +43,6 @@ async function crear(req, res, next) {
         });
 
     } catch (error) {
-        if (error.status) {
-            return res.status(error.status).json({
-                error: error.message
-            });
-        }
-
         next(error);
     }
 }
@@ -77,12 +71,6 @@ async function listar(req, res, next) {
         return res.status(200).json(solicitudes);
 
     } catch (error) {
-        if (error.status) {
-            return res.status(error.status).json({
-                error: error.message
-            });
-        }
-
         next(error);
     }
 }
@@ -176,12 +164,6 @@ async function actualizar(req, res, next) {
         });
 
     } catch (error) {
-        if (error.status) {
-            return res.status(error.status).json({
-                error: error.message
-            });
-        }
-
         next(error);
     }
 }
@@ -207,12 +189,6 @@ async function cancelar(req, res, next) {
         });
 
     } catch (error) {
-        if (error.status) {
-            return res.status(error.status).json({
-                error: error.message
-            });
-        }
-
         next(error);
     }
 }

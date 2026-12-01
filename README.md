@@ -31,10 +31,14 @@ Proyecto-Sistema05/
 │   │   ├── controllers/  # Controladores
 │   │   ├── middlewares/  # Autenticación, roles y errores
 │   │   ├── routes/       # Rutas de la API
-│   │   └── services/     # Servicios de autenticación
+│   │   ├── services/     # Lógica de negocio
+│   │   ├── utils/        # Manejo de errores y registros seguros
+│   │   └── app.js
 │   ├── uploads/    # Archivos subidos
 │   ├── server.js
 │   ├── package.json
+│   ├── package-lock.json
+│   ├── README.md   # Documentación específica del backend
 │   └── .env.example
 ├── database/
 │   ├── schema.sql  # Creación de la base de datos y tablas
@@ -123,6 +127,8 @@ Reemplazar `192.168.1.100` por la IPv4 real de la computadora.
 
 ### 3. Configurar el backend
 
+Para consultar las instrucciones detalladas de instalación, configuración, inicialización de MySQL, variables de entorno, manejo de errores y recuperación del servicio, consultar la [documentación del backend](backend/README.md).
+
 Desde la raíz del proyecto:
 
 ```bash
@@ -143,6 +149,12 @@ DB_USER=root
 DB_PASSWORD=
 DB_NAME=recoleccion_reciclables
 
+DB_CONNECTION_LIMIT=10
+DB_QUEUE_LIMIT=50
+DB_CONNECT_TIMEOUT=5000
+DB_MAX_IDLE=5
+DB_IDLE_TIMEOUT=60000
+
 JWT_SECRET=coloca_aqui_una_clave_segura
 JWT_EXPIRES_IN=1d
 
@@ -150,6 +162,10 @@ UPLOADS_DIR=uploads
 ```
 
 Se debe establecer una clave segura para `JWT_SECRET` y configurar los datos de acceso correspondientes a MySQL.
+
+El pool de conexiones de MySQL permite configurar el número máximo de conexiones, el límite de peticiones en espera, el tiempo de establecimiento de conexión y la administración de conexiones inactivas.
+
+Cuando MySQL no está disponible, las operaciones que dependen de la base de datos devuelven un código HTTP 503. El servidor permanece activo y recupera las conexiones al restablecerse MySQL, sin necesidad de reiniciar el backend.
 
 Iniciar el servidor en modo desarrollo:
 
@@ -222,7 +238,7 @@ El esquema contiene las siguientes tablas:
 
 | Tabla | Descripción |
 |---|---|
-| `usuarios` | Cuentas, contraseñas cifradas y roles. |
+| `usuarios` | Cuentas, hashes de contraseñas mediante bcrypt y roles. |
 | `categorias` | Tipos de materiales reciclables. |
 | `solicitudes` | Solicitudes de recolección, ubicación y estado. |
 | `evidencias` | Archivos asociados a las solicitudes. |
@@ -295,6 +311,30 @@ El proyecto cuenta con la estructura principal del frontend, backend y base de d
 El backend incluye los módulos de categorías, solicitudes, historial y evidencias. La integración de los recursos móviles continúa en desarrollo.
 
 - Acceso al backend mediante red local, con puerto, orígenes CORS y almacenamiento de evidencias configurables.
+
+- Pool de conexiones MySQL configurable, con límites de conexiones, peticiones en espera y tiempos de establecimiento de conexión.
+- Manejo centralizado de errores de disponibilidad de MySQL mediante respuestas HTTP 503.
+- Registros de errores controlados para evitar la exposición de contraseñas, tokens, secretos y detalles internos del servidor.
+- Recuperación de las conexiones con MySQL sin necesidad de reiniciar el backend.
+- Documentación específica del backend con instrucciones de instalación, configuración, inicialización de la base de datos y solución de problemas.
+
+### Pruebas de robustez del backend
+
+Se realizaron 24 pruebas funcionales mediante Postman y PowerShell, distribuidas en cuatro bloques:
+
+| Bloque | Pruebas exitosas |
+|---|---:|
+| Funcionamiento normal | 6/6 |
+| Manejo de errores y permisos | 6/6 |
+| Indisponibilidad de MySQL | 6/6 |
+| Recuperación del servicio | 6/6 |
+| **Total** | **24/24** |
+
+Se comprobó que el servidor permanece activo durante la interrupción de MySQL, devuelve respuestas HTTP 503 en las operaciones que requieren acceso a la base de datos y recupera su funcionamiento cuando MySQL vuelve a estar disponible.
+
+También se verificó que el proceso del backend conserva el mismo PID durante la interrupción y recuperación, que las operaciones de escritura vuelven a funcionar y que los registros de errores no exponen información sensible durante las pruebas realizadas.
+
+Las pruebas no incluyen escenarios de estrés o saturación del pool de conexiones.
 
 ## Categorías y evidencias fotográficas
 

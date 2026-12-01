@@ -1,43 +1,45 @@
 const multer = require('multer');
+const { esErrorConexionDB } = require('../utils/dbErrors');
+const { registrarError } = require('../utils/logger');
 
-// Gestionar rutas inexistentes
+// Gestionar rutas inexistentes.
 function rutaNoEncontrada(req, res) {
     res.status(404).json({
         error: 'Ruta no encontrada'
     });
 }
 
-// Middleware general de errores
+// Middleware general de errores.
 function manejarErrores(err, req, res, next) {
 
     if (res.headersSent) {
         return next(err);
     }
 
-    // Error de JSON inválido
+    // Error de JSON inválido.
     if (err.type === 'entity.parse.failed') {
         return res.status(400).json({
             error: 'El cuerpo de la petición no es un JSON válido'
         });
     }
 
-    // Errores generados por multer
+    // Errores generados por multer.
     if (err instanceof multer.MulterError) {
 
-        // Imagen superior a 5 MB
+        // Imagen superior a 5 MB.
         if (err.code === 'LIMIT_FILE_SIZE') {
             return res.status(413).json({
                 error: 'La imagen supera el tamaño máximo permitido'
             });
         }
 
-        // Otros errores relacionados con la carga
+        // Otros errores relacionados con la carga.
         return res.status(400).json({
             error: 'El archivo enviado no es una imagen válida'
         });
     }
 
-    // Formulario multipart incompleto o incorrecto
+    // Formulario multipart incompleto o incorrecto.
     if (
         req.is('multipart/form-data') &&
         (
@@ -52,6 +54,15 @@ function manejarErrores(err, req, res, next) {
         });
     }
 
+    // Base de datos temporalmente no disponible.
+    if (esErrorConexionDB(err)) {
+        registrarError('[MySQL] Servicio de base de datos no disponible.');
+
+        return res.status(503).json({
+            error: 'El servicio de base de datos no está disponible temporalmente'
+        });
+    }
+
     // Errores controlados por los servicios.
     if (err.status && err.status >= 400 && err.status < 500) {
         return res.status(err.status).json({
@@ -60,7 +71,8 @@ function manejarErrores(err, req, res, next) {
     }
 
     // Error interno del servidor.
-    console.error(err);
+    // No imprimir consultas SQL, parámetros ni objetos de error.
+    registrarError('[Backend] Error interno del servidor.');
 
     return res.status(500).json({
         error: 'Error interno del servidor'

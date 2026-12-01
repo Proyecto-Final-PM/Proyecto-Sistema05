@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../widgets/animaciones_base.dart';
 
 import 'dart:async';
 
@@ -1236,47 +1237,50 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
                         final categoriaNombre = _nombreCategoria(s.categoriaId);
 
-                        return Card(
-                          key: ValueKey('solicitud_${s.id}'),
-                          child: ListTile(
-                            title: Text(
-                              '#${s.id} · $categoriaNombre '
-                              '(${_etiquetaEstado(s.estado)})',
-                            ),
-                            subtitle: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(s.descripcion),
-                                Text(s.direccion),
+                        return AparicionEscalonada(
+                          index: index,
+                          child: Card(
+                            key: ValueKey('solicitud_${s.id}'),
+                            child: ListTile(
+                              title: Text(
+                                '#${s.id} · $categoriaNombre '
+                                '(${_etiquetaEstado(s.estado)})',
+                              ),
+                              subtitle: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(s.descripcion),
+                                  Text(s.direccion),
 
-                                if (s.cantidadRecolectada != null)
-                                  Text(
-                                    'Recolectado: '
-                                    '${s.cantidadRecolectada} kg',
-                                  ),
-                              ],
+                                  if (s.cantidadRecolectada != null)
+                                    Text(
+                                      'Recolectado: '
+                                      '${s.cantidadRecolectada} kg',
+                                    ),
+                                ],
+                              ),
+                              isThreeLine: true,
+                              onTap: () => _seleccionarSolicitud(s),
+                              trailing: _pendientesDeConfirmar.contains(s.id)
+                                  ? TextButton(
+                                      onPressed: _consultandoEstado.contains(s.id)
+                                          ? null
+                                          : () => _confirmarEstado(s.id),
+                                      child: const Text('Consultar estado'),
+                                    )
+                                  : siguiente != null
+                                  ? FilledButton(
+                                      onPressed:
+                                          _procesandoAccion ||
+                                              _recuperandoConexion ||
+                                              _estadoListado.sinConexion ||
+                                              _errorMensaje != null
+                                          ? null
+                                          : () => _avanzarEstado(s),
+                                      child: Text(_textoAccion(siguiente)),
+                                    )
+                                  : null,
                             ),
-                            isThreeLine: true,
-                            onTap: () => _seleccionarSolicitud(s),
-                            trailing: _pendientesDeConfirmar.contains(s.id)
-                                ? TextButton(
-                                    onPressed: _consultandoEstado.contains(s.id)
-                                        ? null
-                                        : () => _confirmarEstado(s.id),
-                                    child: const Text('Consultar estado'),
-                                  )
-                                : siguiente != null
-                                ? FilledButton(
-                                    onPressed:
-                                        _procesandoAccion ||
-                                            _recuperandoConexion ||
-                                            _estadoListado.sinConexion ||
-                                            _errorMensaje != null
-                                        ? null
-                                        : () => _avanzarEstado(s),
-                                    child: Text(_textoAccion(siguiente)),
-                                  )
-                                : null,
                           ),
                         );
                       },
@@ -1369,15 +1373,18 @@ class _PanelOperadorState extends State<_PanelOperador> {
                               itemBuilder: (context, idx) {
                                 final h = _historialSeleccionado[idx];
 
-                                return ListTile(
-                                  dense: true,
-                                  title: Text(
-                                    _etiquetaAccionHistorial(h.accion),
-                                  ),
-                                  subtitle: Text(
-                                    '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
-                                    ' → '
-                                    '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                                return AparicionEscalonada(
+                                  index: idx,
+                                  child: ListTile(
+                                    dense: true,
+                                    title: Text(
+                                      _etiquetaAccionHistorial(h.accion),
+                                    ),
+                                    subtitle: Text(
+                                      '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
+                                      ' → '
+                                      '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                                    ),
                                   ),
                                 );
                               },

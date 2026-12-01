@@ -7,6 +7,7 @@ import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
 import '../../widgets/contenedor_adaptable.dart';
+import '../../widgets/animaciones_base.dart';
 
 class PrincipalScreen extends StatefulWidget {
   const PrincipalScreen({super.key});
@@ -271,13 +272,16 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
               itemBuilder: (context, index) {
                 final tarjeta = tarjetas[index];
 
-                return _construirTarjetaResumen(
-                  titulo: tarjeta.$1,
-                  cantidad: tarjeta.$2,
-                  icono: tarjeta.$3,
-                  color: tarjeta.$4,
-                  estado: tarjeta.$5,
-                  cancelada: tarjeta.$6,
+                return AparicionEscalonada(
+                  index: index,
+                  child: _construirTarjetaResumen(
+                    titulo: tarjeta.$1,
+                    cantidad: tarjeta.$2,
+                    icono: tarjeta.$3,
+                    color: tarjeta.$4,
+                    estado: tarjeta.$5,
+                    cancelada: tarjeta.$6,
+                  ),
                 );
               },
             );

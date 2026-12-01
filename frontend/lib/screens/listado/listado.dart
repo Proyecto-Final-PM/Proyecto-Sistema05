@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
+import '../../widgets/animaciones_base.dart';
 
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
@@ -551,7 +552,10 @@ class _ListadoScreenState extends State<ListadoScreen> {
         itemBuilder: (context, index) {
           final solicitud = provider.solicitudes[index];
 
-          return _construirTarjeta(solicitud, provider, usuario);
+          return AparicionEscalonada(
+            index: index,
+            child: _construirTarjeta(solicitud, provider, usuario),
+          );
         },
       ),
     );
@@ -1041,20 +1045,9 @@ class _ListadoScreenState extends State<ListadoScreen> {
         ? 'Cancelada'
         : solicitud.estado.etiquetaVisible;
 
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.12),
-        borderRadius: BorderRadius.circular(20),
-      ),
-      child: Text(
-        texto,
-        style: TextStyle(
-          color: color,
-          fontSize: 12,
-          fontWeight: FontWeight.bold,
-        ),
-      ),
+    return EtiquetaEstadoAnimada(
+      texto: texto,
+      color: color,
     );
   }
 

@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import '../../widgets/indicadores_animados.dart';
 import '../../core/app_routes.dart';
 import '../../providers/auth_provider.dart';
 
@@ -164,11 +164,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     ElevatedButton(
                       onPressed: auth.isLoading ? null : _iniciarSesion,
                       child: auth.isLoading
-                          ? const SizedBox(
-                              height: 22,
-                              width: 22,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
+                          ? const IndicadorCargaAnimado(compacto: true)
                           : const Text('Iniciar sesión'),
                     ),
                     const SizedBox(height: 16),

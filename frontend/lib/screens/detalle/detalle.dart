@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../widgets/indicadores_animados.dart';
 
 import '../../models/evidencia.dart';
 import '../../models/enums.dart';
@@ -434,11 +435,9 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
   Widget _construirEvidencias(SolicitudProvider provider) {
     if (provider.cargandoEvidencias) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(20),
-          child: CircularProgressIndicator(),
-        ),
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: IndicadorCargaAnimado(mensaje: 'Cargando evidencias...'),
       );
     }
 
@@ -500,11 +499,9 @@ class _DetalleScreenState extends State<DetalleScreen> {
       future: _headersEvidencia,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
-          return const Center(
-            child: Padding(
-              padding: EdgeInsets.all(16),
-              child: CircularProgressIndicator(),
-            ),
+          return const Padding(
+            padding: EdgeInsets.all(16),
+            child: IndicadorCargaAnimado(compacto: true),
           );
         }
 
@@ -546,11 +543,9 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
   Widget _construirHistorial(SolicitudProvider provider) {
     if (provider.cargandoHistorial) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.all(20),
-          child: CircularProgressIndicator(),
-        ),
+      return const Padding(
+        padding: EdgeInsets.all(20),
+        child: IndicadorCargaAnimado(mensaje: 'Cargando historial...'),
       );
     }
 
@@ -755,7 +750,7 @@ class _DetalleScreenState extends State<DetalleScreen> {
           }
 
           if (!_consultaIniciada || provider.cargandoDetalle) {
-            return const Center(child: CircularProgressIndicator());
+            return const IndicadorCargaAnimado(mensaje: 'Cargando detalle...');
           }
 
           if (provider.errorDetalle != null) {
@@ -950,13 +945,7 @@ class _DetalleScreenState extends State<DetalleScreen> {
                               ? null
                               : () => _confirmarCancelacion(context, provider),
                           icon: provider.cancelando
-                              ? const SizedBox(
-                                  width: 18,
-                                  height: 18,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                )
+                              ? const IndicadorCargaAnimado(compacto: true)
                               : const Icon(Icons.cancel_outlined),
                           label: Text(
                             provider.cancelando

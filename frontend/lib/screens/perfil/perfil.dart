@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import '../../widgets/indicadores_animados.dart';
 import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
@@ -19,9 +19,7 @@ class PerfilScreen extends StatelessWidget {
 
     if (usuario == null) {
       return const Scaffold(
-        body: Center(
-          child: CircularProgressIndicator(),
-        ),
+        body: IndicadorCargaAnimado(mensaje: 'Cargando perfil...'),
       );
     }
 

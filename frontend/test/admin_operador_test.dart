@@ -10,6 +10,7 @@ import 'package:frontend/screens/admin_operador/operador.dart';
 import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/operador.dart';
 import 'package:provider/provider.dart';
+import 'package:frontend/services/conectividad_service.dart';
 
 const operador = Usuario(
   id: 3,
@@ -204,10 +205,19 @@ Future<void> abrirPanel(
   WidgetTester tester,
   ApiDePrueba api, {
   SesionDePrueba? sesion,
+  ConectividadService? conectividad,
 }) async {
   await tester.pumpWidget(
-    ChangeNotifierProvider<AuthProvider>(
-      create: (_) => sesion ?? SesionDePrueba(operador),
+    MultiProvider(
+      providers: [
+        ChangeNotifierProvider<AuthProvider>(
+          create: (_) => sesion ?? SesionDePrueba(operador),
+        ),
+        if (conectividad != null)
+          ChangeNotifierProvider<ConectividadService>.value(
+            value: conectividad,
+          ),
+      ],
       child: MaterialApp(
         home: AdminOperadorScreen(servicio: OperadorService(apiService: api)),
       ),
@@ -908,6 +918,357 @@ void main() {
       expect(find.text('Información almacenada'), findsNothing);
 
       expect(find.text('Aceptar'), findsNothing);
+    });
+    // ==================================================
+    // ISSUE #41: RESTRICCIONES DE ESCRITURA DEL OPERADOR
+    // ==================================================
+
+    group('ISSUE #41 - Operaciones del operador', () {
+      testWidgets('47. Cambiar estado sin conexion no envia PATCH', (
+        tester,
+      ) async {
+        final api = ApiDePrueba();
+        final conectividad = ConectividadService();
+
+        addTearDown(conectividad.dispose);
+
+        await abrirPanel(tester, api, conectividad: conectividad);
+
+        conectividad.marcarSinConexion();
+
+        await tester.pumpAndSettle();
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios, isEmpty);
+
+        expect(api.solicitud['estado'], 'solicitada');
+
+        expect(find.text('Iniciar recolección'), findsNothing);
+
+        expect(
+          find.textContaining('Cambio confirmado por el servidor'),
+          findsNothing,
+        );
+      });
+
+      testWidgets('48. Finalizar conserva la cantidad si se pierde conexion', (
+        tester,
+      ) async {
+        final api = ApiDePrueba(inicial: fila(estado: 'en_recoleccion'));
+
+        final conectividad = ConectividadService();
+
+        addTearDown(conectividad.dispose);
+
+        await abrirPanel(tester, api, conectividad: conectividad);
+
+        await pulsar(tester, 'Finalizar');
+
+        await tester.enterText(find.byType(TextFormField), '7.5');
+
+        // La conexion se pierde mientras el dialogo
+        // de cantidad permanece abierto.
+        conectividad.marcarSinConexion();
+
+        await tester.pumpAndSettle();
+
+        await pulsar(tester, 'Confirmar');
+
+        expect(api.cambios, isEmpty);
+
+        expect(api.solicitud['estado'], 'en_recoleccion');
+
+        conectividad.configurarRecuperacion(() async => true);
+
+        expect(await conectividad.reintentarConexion(), isTrue);
+
+        await tester.pumpAndSettle();
+
+        await pulsar(tester, 'Finalizar');
+
+        final campoCantidad = tester.widget<TextFormField>(
+          find.byType(TextFormField),
+        );
+
+        expect(campoCantidad.controller!.text, '7.5');
+
+        await pulsar(tester, 'Confirmar');
+
+        expect(api.cambios.single, {
+          'estado': 'finalizada',
+          'cantidad_recolectada': 7.5,
+        });
+
+        expect(find.text('Recolectado: 7.5 kg'), findsOneWidget);
+      });
+
+      testWidgets('49. Recuperar conexion permite cambiar estado', (
+        tester,
+      ) async {
+        final api = ApiDePrueba();
+        final conectividad = ConectividadService();
+
+        addTearDown(conectividad.dispose);
+
+        await abrirPanel(tester, api, conectividad: conectividad);
+
+        conectividad.marcarSinConexion();
+
+        await tester.pumpAndSettle();
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios, isEmpty);
+
+        conectividad.configurarRecuperacion(() async => true);
+
+        expect(await conectividad.reintentarConexion(), isTrue);
+
+        await tester.pumpAndSettle();
+
+        // No debe existir un reenvio automatico.
+        expect(api.cambios, isEmpty);
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios.single, {'estado': 'aceptada'});
+
+        expect(find.text('Iniciar recolección'), findsOneWidget);
+      });
+
+      testWidgets('50. Error 500 no confirma un cambio de estado', (
+        tester,
+      ) async {
+        final api = ApiDePrueba()
+          ..cambiar = (_) async => throw ApiException(
+            'Error interno del servidor',
+            statusCode: 500,
+            resultadoIncierto: true,
+          );
+
+        await abrirPanel(tester, api);
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios, hasLength(1));
+
+        expect(api.solicitud['estado'], 'solicitada');
+
+        expect(find.text('Iniciar recolección'), findsNothing);
+
+        expect(find.text('Consultar estado'), findsOneWidget);
+
+        expect(find.textContaining('Error interno del servidor'), findsWidgets);
+
+        expect(
+          find.textContaining('Cambio confirmado por el servidor'),
+          findsNothing,
+        );
+
+        expect(find.textContaining('Modo sin conexión:'), findsNothing);
+      });
+
+      testWidgets('51. Error 503 no se confunde con falta de conexion', (
+        tester,
+      ) async {
+        final api = ApiDePrueba()
+          ..cambiar = (_) async => throw ApiException(
+            'Servidor no disponible',
+            statusCode: 503,
+            resultadoIncierto: true,
+          );
+
+        final conectividad = ConectividadService();
+
+        addTearDown(conectividad.dispose);
+
+        await abrirPanel(tester, api, conectividad: conectividad);
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios, hasLength(1));
+
+        expect(conectividad.requiereRecuperacion, isFalse);
+
+        expect(find.textContaining('Servidor no disponible'), findsWidgets);
+
+        expect(find.textContaining('Modo sin conexión:'), findsNothing);
+
+        expect(find.text('Consultar estado'), findsOneWidget);
+
+        expect(find.text('Iniciar recolección'), findsNothing);
+      });
+
+      testWidgets('52. Cambio registrado sin respuesta requiere confirmacion', (
+        tester,
+      ) async {
+        final api = ApiDePrueba();
+
+        api.cambiar = (body) async {
+          // El servidor aplica el cambio.
+          api.solicitud = {...api.solicitud, 'estado': body['estado']};
+
+          // El dispositivo no recibe la respuesta.
+          api.sinConexion = true;
+
+          throw ApiException(
+            'Sin conexión con el servidor',
+            esErrorDeConexion: true,
+            resultadoIncierto: true,
+          );
+        };
+
+        await abrirPanel(tester, api);
+
+        await pulsar(tester, 'Aceptar');
+
+        expect(api.cambios, hasLength(1));
+
+        expect(api.solicitud['estado'], 'aceptada');
+
+        expect(find.text('Consultar estado'), findsOneWidget);
+
+        expect(find.text('Iniciar recolección'), findsNothing);
+
+        expect(
+          find.textContaining('Cambio confirmado por el servidor'),
+          findsNothing,
+        );
+
+        // Intentar confirmar mientras no existe conexion.
+        await pulsar(tester, 'Consultar estado');
+
+        expect(api.cambios, hasLength(1));
+
+        expect(api.consultasConMetadatos.last.endpoint, '/solicitudes/8');
+
+        expect(api.consultasConMetadatos.last.permitirCache, isFalse);
+
+        // Recuperar conexion.
+        api.sinConexion = false;
+        api.cambiar = null;
+
+        await pulsar(tester, 'Consultar estado');
+
+        expect(api.cambios, hasLength(1));
+
+        expect(find.text('Consultar estado'), findsNothing);
+
+        expect(find.text('Iniciar recolección'), findsOneWidget);
+      });
+
+      testWidgets('53. Finalizar dos veces solo envia un PATCH', (
+        tester,
+      ) async {
+        final respuesta = Completer<Map<String, dynamic>>();
+
+        final api = ApiDePrueba(inicial: fila(estado: 'en_recoleccion'))
+          ..cambiar = (_) => respuesta.future;
+
+        await abrirPanel(tester, api);
+
+        await pulsar(tester, 'Finalizar');
+
+        await tester.enterText(find.byType(TextFormField), '8.5');
+
+        final confirmar = find.text('Confirmar');
+
+        await tester.tap(confirmar);
+
+        await tester.tap(confirmar, warnIfMissed: false);
+
+        await tester.pump();
+
+        try {
+          expect(api.cambios, hasLength(1));
+
+          expect(api.cambios.single, {
+            'estado': 'finalizada',
+            'cantidad_recolectada': 8.5,
+          });
+        } finally {
+          respuesta.complete(
+            respuestaPatch(fila(estado: 'finalizada', cantidad: 8.5)),
+          );
+
+          await tester.pumpAndSettle();
+        }
+
+        expect(api.cambios, hasLength(1));
+
+        expect(find.text('Recolectado: 8.5 kg'), findsOneWidget);
+      });
+      testWidgets(
+        '54. Recuperacion automatica confirma estado sin repetir PATCH',
+        (tester) async {
+          final api = ApiDePrueba();
+          final conectividad = ConectividadService();
+
+          addTearDown(conectividad.dispose);
+
+          api.cambiar = (body) async {
+            // El servidor registra el cambio.
+            api.solicitud = {...api.solicitud, 'estado': body['estado']};
+
+            // Se pierde la respuesta.
+            api.sinConexion = true;
+
+            throw ApiException(
+              'Sin conexión con el servidor',
+              esErrorDeConexion: true,
+              resultadoIncierto: true,
+            );
+          };
+
+          await abrirPanel(tester, api, conectividad: conectividad);
+
+          await pulsar(tester, 'Aceptar');
+
+          expect(api.cambios, hasLength(1));
+
+          expect(api.solicitud['estado'], 'aceptada');
+
+          expect(conectividad.requiereRecuperacion, isTrue);
+
+          expect(find.text('Consultar estado'), findsOneWidget);
+
+          expect(find.text('Iniciar recolección'), findsNothing);
+
+          final detallesAnteriores = api.detalles;
+
+          // Restablecer la conexion.
+          api.sinConexion = false;
+          api.cambiar = null;
+
+          conectividad.configurarRecuperacion(() async => true);
+
+          expect(await conectividad.reintentarConexion(), isTrue);
+
+          await tester.pumpAndSettle();
+
+          // El panel consulta automaticamente el estado.
+          expect(api.detalles, greaterThan(detallesAnteriores));
+
+          expect(
+            api.consultasConMetadatos.any(
+              (consulta) =>
+                  consulta.endpoint == '/solicitudes/8' &&
+                  !consulta.permitirCache,
+            ),
+            isTrue,
+          );
+
+          // No se repite el PATCH.
+          expect(api.cambios, hasLength(1));
+
+          expect(find.text('Consultar estado'), findsNothing);
+
+          expect(find.text('Iniciar recolección'), findsOneWidget);
+
+          expect(conectividad.requiereRecuperacion, isFalse);
+        },
+      );
     });
   }
 }

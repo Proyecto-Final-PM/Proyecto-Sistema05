@@ -15,15 +15,21 @@ import '../../widgets/boton_formulario.dart';
 import '../../widgets/campo_formulario.dart';
 import '../../widgets/contenedor_adaptable.dart';
 import '../../services/ubicacion_service.dart';
+import '../../services/conectividad_service.dart';
+import '../../services/api_service.dart';
 
 class FormularioScreen extends StatefulWidget {
   final Solicitud? solicitudInicial;
   final bool volverAlListado;
 
+  // ISSUE #41: Permitir simular la selección de imágenes.
+  final ImagenService? imagenService;
+
   const FormularioScreen({
     super.key,
     this.solicitudInicial,
     this.volverAlListado = false,
+    this.imagenService,
   });
 
   @override
@@ -50,15 +56,438 @@ class _FormularioScreenState extends State<FormularioScreen> {
   final UbicacionService _ubicacionService = UbicacionService();
   bool _obteniendoUbicacion = false;
 
-  final ImagenService _imagenService = ImagenService();
+  late final ImagenService _imagenService =
+      widget.imagenService ?? ImagenService();
 
   XFile? _imagenSeleccionada;
   bool _seleccionandoImagen = false;
   int? _solicitudCreadaId;
   String? _errorEvidencia;
   bool _subiendoEvidencia = false;
+
+  // ISSUE #41: Controlar la revisión de operaciones inciertas.
+  bool _revisandoOperacion = false;
+
+  // Bloquear modificaciones mientras se confirma una operación.
+  bool get _camposBloqueados =>
+      _enviando ||
+      _subiendoEvidencia ||
+      _revisandoOperacion ||
+      _solicitudCreadaId != null ||
+      _tieneOperacionIncierta(context.read<SolicitudProvider>());
+
+  bool get _fotografiaBloqueada =>
+      _enviando ||
+      _subiendoEvidencia ||
+      _revisandoOperacion ||
+      _seleccionandoImagen ||
+      _tieneOperacionIncierta(context.read<SolicitudProvider>());
+
   bool get _esEdicion => widget.solicitudInicial != null;
   bool get _regresarAlListado => _esEdicion || widget.volverAlListado;
+
+  // ISSUE #41: Mostrar mensajes sin eliminar los datos capturados.
+  void _mostrarAvisoEscritura(String mensaje) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  // ISSUE #41: Comprobar la conexión antes de enviar.
+  bool _verificarConexionEscritura() {
+    final conectividad = context.read<ConectividadService?>();
+
+    final aviso = conectividad?.avisoEscritura;
+
+    if (aviso != null) {
+      _mostrarAvisoEscritura('$aviso Los datos capturados se conservarán.');
+
+      return false;
+    }
+
+    return true;
+  }
+
+  // ISSUE #41: Identificar operaciones anteriores sin confirmar.
+  bool _tieneOperacionIncierta(SolicitudProvider provider) {
+    final solicitudCreadaId = _solicitudCreadaId;
+
+    if (solicitudCreadaId != null) {
+      return provider.evidenciaIncierta(solicitudCreadaId);
+    }
+
+    if (_esEdicion) {
+      return provider.edicionIncierta(widget.solicitudInicial!.id);
+    }
+
+    return provider.creacionIncierta;
+  }
+
+  // ISSUE #41: Mostrar los datos registrados en el servidor.
+  Future<String?> _mostrarDialogoRevision({
+    required String titulo,
+    required String mensaje,
+    required List<String> registros,
+    bool permitirConfirmar = false,
+  }) async {
+    if (!mounted) return null;
+
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: Text(titulo),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(mensaje),
+                  const SizedBox(height: 16),
+
+                  if (registros.isEmpty)
+                    const Text('No se encontraron registros coincidentes.'),
+
+                  ...registros.map(
+                    (registro) => Padding(
+                      padding: const EdgeInsets.only(bottom: 12),
+                      child: Text(registro),
+                    ),
+                  ),
+
+                  const Divider(),
+
+                  const Text(
+                    'La consulta muestra los datos actuales del '
+                    'servidor, pero no garantiza que el envío '
+                    'anterior haya terminado. Reintentar podría '
+                    'generar registros duplicados.',
+                  ),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cerrar'),
+            ),
+
+            if (permitirConfirmar)
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, 'confirmar'),
+                child: const Text('Reconocer registro'),
+              ),
+
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, 'reintentar'),
+              child: const Text('Autorizar reintento'),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  // ISSUE #41: Solicitar una confirmación adicional
+  // antes de desbloquear un nuevo envío.
+  Future<bool> _confirmarNuevoIntento() async {
+    if (!mounted) return false;
+
+    final resultado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('Autorizar nuevo intento'),
+          content: const Text(
+            'Confirma que revisaste los registros del servidor '
+            'y deseas permitir un nuevo intento.\n\n'
+            'La operación no se enviará automáticamente.',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Autorizar'),
+            ),
+          ],
+        );
+      },
+    );
+
+    return resultado == true;
+  }
+
+  // Comparar los datos del formulario con una solicitud.
+  bool _coincideConFormulario(Solicitud solicitud) {
+    final latitud = double.tryParse(
+      _latitudCtrl.text.trim().replaceAll(',', '.'),
+    );
+
+    final longitud = double.tryParse(
+      _longitudCtrl.text.trim().replaceAll(',', '.'),
+    );
+
+    if (latitud == null || longitud == null) {
+      return false;
+    }
+
+    return solicitud.categoriaId == _categoriaSeleccionadaId &&
+        solicitud.descripcion.trim() == _descripcionCtrl.text.trim() &&
+        solicitud.direccion.trim() == _direccionCtrl.text.trim() &&
+        (solicitud.latitud - latitud).abs() < 0.000001 &&
+        (solicitud.longitud - longitud).abs() < 0.000001;
+  }
+
+  // ISSUE #41: Reconocer un registro existente sin
+  // mostrar una confirmación de un nuevo envío.
+  void _finalizarRegistroReconocido() {
+    if (!mounted) return;
+
+    final provider = context.read<SolicitudProvider>();
+
+    _mostrarAvisoEscritura(
+      'Se reconoció un registro existente. '
+      'No se realizó un nuevo envío.',
+    );
+
+    if (_regresarAlListado) {
+      provider.reintentarListado();
+
+      Navigator.of(context).pop(false);
+    } else {
+      Navigator.of(context).pushReplacementNamed(AppRoutes.listado);
+    }
+  }
+
+  // ISSUE #41: Resolver operaciones inciertas mediante
+  // consultas directas al servidor, sin reenvíos automáticos.
+  Future<void> _revisarOperacionIncierta() async {
+    if (_enviando ||
+        _subiendoEvidencia ||
+        _revisandoOperacion ||
+        _seleccionandoImagen) {
+      return;
+    }
+
+    final provider = context.read<SolicitudProvider>();
+
+    if (provider.escribiendo || !_tieneOperacionIncierta(provider)) {
+      return;
+    }
+
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+
+    setState(() => _revisandoOperacion = true);
+
+    try {
+      final solicitudCreadaId = _solicitudCreadaId;
+
+      // CASO 1: Evidencia fotográfica incierta.
+      if (solicitudCreadaId != null) {
+        final evidencias = await provider.consultarEvidenciasConfirmadas(
+          solicitudCreadaId,
+        );
+
+        if (!mounted) return;
+
+        final decision = await _mostrarDialogoRevision(
+          titulo: 'Revisar evidencias registradas',
+          mensaje:
+              'La solicitud #$solicitudCreadaId ya existe. '
+              'Revisa las evidencias registradas antes de '
+              'volver a subir la fotografía.',
+          registros: evidencias.map((e) => 'Evidencia #${e.id}').toList(),
+        );
+
+        if (!mounted || decision != 'reintentar') {
+          return;
+        }
+
+        final confirmado = await _confirmarNuevoIntento();
+
+        if (!mounted || !confirmado) return;
+
+        final resuelta = provider.resolverEvidenciaIncierta(
+          solicitudCreadaId,
+          confirmadoPorUsuario: true,
+        );
+
+        if (resuelta) {
+          setState(() => _errorEvidencia = null);
+
+          _mostrarAvisoEscritura(
+            'Puedes reintentar la subida de la fotografía. '
+            'No se creará otra solicitud.',
+          );
+        } else {
+          _mostrarAvisoEscritura(
+            'No se pudo autorizar el reintento. '
+            'Comprueba nuevamente la conexión.',
+          );
+        }
+
+        return;
+      }
+
+      // CASO 2: Edición incierta.
+      if (_esEdicion) {
+        final id = widget.solicitudInicial!.id;
+
+        final solicitud = await provider.consultarSolicitudConfirmada(id);
+
+        if (!mounted) return;
+
+        final coincide = _coincideConFormulario(solicitud);
+
+        final decision = await _mostrarDialogoRevision(
+          titulo: 'Comprobar cambios registrados',
+          mensaje: coincide
+              ? 'Los datos actuales coinciden con el formulario.'
+              : 'Los datos actuales son diferentes a los '
+                    'capturados en el formulario.',
+          registros: [
+            'Solicitud #${solicitud.id}',
+            'Categoría: ${solicitud.categoriaId}',
+            'Descripción: ${solicitud.descripcion}',
+            'Dirección: ${solicitud.direccion}',
+            'Latitud: ${solicitud.latitud}',
+            'Longitud: ${solicitud.longitud}',
+            'Estado: ${solicitud.estado.name}',
+            'Cancelada: ${solicitud.cancelada ? "Sí" : "No"}',
+          ],
+          permitirConfirmar: coincide,
+        );
+
+        if (!mounted || decision == null) return;
+
+        if (decision == 'reintentar') {
+          final confirmado = await _confirmarNuevoIntento();
+
+          if (!mounted || !confirmado) return;
+        }
+
+        final resuelta = provider.resolverEdicionIncierta(
+          id,
+          confirmadoPorUsuario: true,
+        );
+
+        if (!resuelta) {
+          _mostrarAvisoEscritura(
+            'No se pudo resolver la operación. '
+            'Comprueba nuevamente la conexión.',
+          );
+
+          return;
+        }
+
+        if (decision == 'confirmar') {
+          _finalizarRegistroReconocido();
+        } else {
+          _mostrarAvisoEscritura(
+            'Puedes revisar los campos y guardar nuevamente.',
+          );
+        }
+
+        return;
+      }
+
+      // CASO 3: Creación incierta.
+      final solicitudes = await provider.consultarCreacionIncierta();
+
+      if (!mounted) return;
+
+      final coincidencias = solicitudes.where(_coincideConFormulario).toList();
+
+      final decision = await _mostrarDialogoRevision(
+        titulo: 'Comprobar solicitudes registradas',
+        mensaje:
+            'Se encontraron ${coincidencias.length} '
+            'solicitudes con datos coincidentes. '
+            'Comprueba si alguna corresponde al envío anterior.',
+        registros: coincidencias
+            .map(
+              (s) =>
+                  'Solicitud #${s.id}\n'
+                  'Descripción: ${s.descripcion}\n'
+                  'Dirección: ${s.direccion}\n'
+                  'Estado: ${s.estado.name}\n'
+                  'Cancelada: ${s.cancelada ? "Sí" : "No"}',
+            )
+            .toList(),
+        permitirConfirmar: coincidencias.length == 1,
+      );
+
+      if (!mounted || decision == null) return;
+
+      if (decision == 'reintentar') {
+        final confirmado = await _confirmarNuevoIntento();
+
+        if (!mounted || !confirmado) return;
+      }
+
+      final resuelta = provider.resolverCreacionIncierta(
+        confirmadoPorUsuario: true,
+      );
+
+      if (!resuelta) {
+        _mostrarAvisoEscritura(
+          'No se pudo resolver la operación. '
+          'Comprueba nuevamente la conexión.',
+        );
+
+        return;
+      }
+
+      if (decision == 'confirmar' && coincidencias.length == 1) {
+        final existente = coincidencias.single;
+
+        if (_imagenSeleccionada != null) {
+          setState(() {
+            _solicitudCreadaId = existente.id;
+          });
+
+          _mostrarAvisoEscritura(
+            'Se reconoció la solicitud #${existente.id}. '
+            'La fotografía permanece pendiente de envío.',
+          );
+        } else {
+          _finalizarRegistroReconocido();
+        }
+      } else {
+        _mostrarAvisoEscritura(
+          'Se autorizó un nuevo intento. '
+          'Los datos capturados se conservaron.',
+        );
+      }
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      _mostrarAvisoEscritura(error.message);
+    } catch (_) {
+      if (!mounted) return;
+
+      _mostrarAvisoEscritura(
+        'No se pudo comprobar la operación con el servidor.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _revisandoOperacion = false);
+      }
+    }
+  }
 
   @override
   void initState() {
@@ -101,7 +530,13 @@ class _FormularioScreenState extends State<FormularioScreen> {
   }
 
   Future<void> _seleccionarImagen({required bool usarCamara}) async {
-    if (_seleccionandoImagen) return;
+    if (_seleccionandoImagen ||
+        _enviando ||
+        _subiendoEvidencia ||
+        _revisandoOperacion ||
+        _tieneOperacionIncierta(context.read<SolicitudProvider>())) {
+      return;
+    }
 
     setState(() => _seleccionandoImagen = true);
 
@@ -132,6 +567,14 @@ class _FormularioScreenState extends State<FormularioScreen> {
   }
 
   void _quitarImagen() {
+    if (_enviando ||
+        _subiendoEvidencia ||
+        _revisandoOperacion ||
+        _seleccionandoImagen ||
+        _tieneOperacionIncierta(context.read<SolicitudProvider>())) {
+      return;
+    }
+
     setState(() {
       _imagenSeleccionada = null;
       _errorEvidencia = null;
@@ -167,8 +610,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
       if (!subidaCorrecta) {
         setState(() {
+          // ISSUE #41: Utilizar el error específico de escritura.
           _errorEvidencia =
-              provider.errorSolicitudes ?? 'No se pudo subir la fotografía.';
+              provider.errorEscritura?.message ??
+              'No se pudo subir la fotografía.';
         });
         return false;
       }
@@ -307,6 +752,23 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
 
   void _limpiarFormulario() {
+    // ISSUE #41: No eliminar datos durante un envío
+    // o cuando la solicitud ya fue creada.
+    if (_enviando || _subiendoEvidencia || _solicitudCreadaId != null) {
+      return;
+    }
+
+    final provider = context.read<SolicitudProvider>();
+
+    if (_tieneOperacionIncierta(provider)) {
+      _mostrarAvisoEscritura(
+        'Primero debes comprobar el resultado '
+        'de la operación anterior.',
+      );
+
+      return;
+    }
+
     setState(() {
       _descripcionCtrl.clear();
       _direccionCtrl.clear();
@@ -319,25 +781,45 @@ class _FormularioScreenState extends State<FormularioScreen> {
     _formKey.currentState?.reset();
   }
 
+  // ISSUE #41: Guardar sin perder los datos capturados
+  // y sin reenviar operaciones con resultado incierto.
   Future<void> _guardarSolicitud() async {
-    if (_enviando) return;
+    if (_enviando ||
+        _subiendoEvidencia ||
+        _seleccionandoImagen ||
+        _revisandoOperacion) {
+      return;
+    }
 
     final provider = context.read<SolicitudProvider>();
 
-    // Si la solicitud ya existe, solamente se reintenta la evidencia.
-    if (_solicitudCreadaId != null) {
-      if (_imagenSeleccionada == null) {
-        setState(() {
-          _errorEvidencia = 'Selecciona una fotografía para continuar.';
-        });
+    if (provider.escribiendo) {
+      _mostrarAvisoEscritura(
+        'Existe una operación en proceso. Espera un momento.',
+      );
 
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('Selecciona una fotografía para subir la evidencia.'),
-          ),
-        );
-        return;
-      }
+      return;
+    }
+
+    // Comprobar la conexión antes de enviar información.
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
+    // No reenviar operaciones cuyo resultado se desconoce.
+    if (_tieneOperacionIncierta(provider)) {
+      _mostrarAvisoEscritura(
+        'No se pudo confirmar la operación anterior. '
+        'Comprueba la información registrada antes de volver a enviar.',
+      );
+
+      return;
+    }
+
+    // Si la solicitud ya fue creada, únicamente
+    // reintentar la subida de la fotografía.
+    if (_solicitudCreadaId != null) {
+      FocusScope.of(context).unfocus();
 
       setState(() => _enviando = true);
 
@@ -347,30 +829,24 @@ class _FormularioScreenState extends State<FormularioScreen> {
         if (!mounted) return;
 
         if (!subidaCorrecta) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              behavior: SnackBarBehavior.floating,
-              content: Text(
-                _errorEvidencia ?? 'No se pudo subir la fotografía.',
-              ),
-            ),
+          _mostrarAvisoEscritura(
+            _errorEvidencia ??
+                'La solicitud fue creada, pero no se pudo '
+                    'subir la fotografía.',
           );
+
           return;
         }
 
         if (_regresarAlListado) {
-          Navigator.pop(context, true);
-          return;
+          Navigator.of(context).pop(true);
+        } else {
+          _mostrarAvisoEscritura(
+            'Solicitud y fotografía registradas correctamente.',
+          );
+
+          Navigator.of(context).pushReplacementNamed(AppRoutes.listado);
         }
-
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text('Solicitud y fotografía registradas correctamente.'),
-          ),
-        );
-
-        unawaited(Navigator.pushReplacementNamed(context, AppRoutes.listado));
       } finally {
         if (mounted) {
           setState(() => _enviando = false);
@@ -380,34 +856,16 @@ class _FormularioScreenState extends State<FormularioScreen> {
       return;
     }
 
+    // Validar los campos antes de enviar.
+    final formularioValido = _formKey.currentState?.validate() ?? false;
+
     final categoria = _categoriaValida(provider);
-    final esValido = _formKey.currentState!.validate();
 
-    setState(() => _hayErrorValidacion = !esValido);
+    setState(() {
+      _hayErrorValidacion = !formularioValido || categoria == null;
+    });
 
-    if (!esValido) {
-      final isDark = Theme.of(context).brightness == Brightness.dark;
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          behavior: SnackBarBehavior.floating,
-          backgroundColor: isDark
-              ? const Color(0xFF4A1919)
-              : const Color(0xFFB3261E),
-          content: const Row(
-            children: [
-              Icon(Icons.warning_amber_rounded, color: Color(0xFFFFB4AB)),
-              SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Revisa los campos marcados en rojo antes de continuar.',
-                  style: TextStyle(color: Colors.white),
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
+    if (!formularioValido || categoria == null) {
       return;
     }
 
@@ -420,25 +878,33 @@ class _FormularioScreenState extends State<FormularioScreen> {
     );
 
     if (latitud == null ||
-        !latitud.isFinite ||
         longitud == null ||
-        !longitud.isFinite ||
-        categoria == null) {
+        !latitud.isFinite ||
+        !longitud.isFinite) {
       setState(() => _hayErrorValidacion = true);
+
       return;
     }
 
-    setState(() => _enviando = true);
+    // Conservar una copia de los valores que se enviarán.
+    final categoriaId = categoria.id;
+    final descripcion = _descripcionCtrl.text.trim();
+    final direccion = _direccionCtrl.text.trim();
+
+    final imagen = _imagenSeleccionada;
+
+    FocusScope.of(context).unfocus();
+
+    setState(() {
+      _enviando = true;
+      _errorEvidencia = null;
+    });
 
     try {
-      final categoriaId = categoria.id;
-      final descripcion = _descripcionCtrl.text.trim();
-      final direccion = _direccionCtrl.text.trim();
-
-      bool ok;
+      bool guardado = false;
 
       if (_esEdicion) {
-        ok = await provider.actualizarSolicitud(
+        guardado = await provider.actualizarSolicitud(
           id: widget.solicitudInicial!.id,
           categoriaId: categoriaId,
           descripcion: descripcion,
@@ -446,87 +912,82 @@ class _FormularioScreenState extends State<FormularioScreen> {
           latitud: latitud,
           longitud: longitud,
         );
-      } else if (_imagenSeleccionada != null) {
-        // Crear la solicitud y conservar su ID antes de subir la imagen.
+      } else if (imagen != null) {
         final solicitud = await provider.crearSolicitudConResultado(
           categoriaId: categoriaId,
           descripcion: descripcion,
           direccion: direccion,
           latitud: latitud,
           longitud: longitud,
-          refrescarListado: widget.volverAlListado,
+          refrescarListado: _regresarAlListado,
         );
 
-        ok = solicitud != null;
+        if (!mounted) return;
 
         if (solicitud != null) {
-          _solicitudCreadaId = solicitud.id;
+          setState(() {
+            _solicitudCreadaId = solicitud.id;
+          });
+
+          guardado = true;
         }
       } else {
-        // Creación normal, sin fotografía.
-        ok = await provider.crearSolicitud(
+        guardado = await provider.crearSolicitud(
           categoriaId: categoriaId,
           descripcion: descripcion,
           direccion: direccion,
           latitud: latitud,
           longitud: longitud,
-          refrescarListado: widget.volverAlListado,
+          refrescarListado: _regresarAlListado,
         );
       }
 
       if (!mounted) return;
 
-      if (!ok) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            behavior: SnackBarBehavior.floating,
-            content: Text(
-              provider.errorSolicitudes ?? 'No se pudo guardar la solicitud.',
-            ),
-          ),
+      if (!guardado) {
+        final error = provider.errorEscritura;
+
+        _mostrarAvisoEscritura(
+          error?.message ?? 'No se pudo guardar la solicitud.',
         );
+
+        // No limpiar campos ni cerrar el formulario.
         return;
       }
 
-      // Subir evidencia solamente para una solicitud nueva.
-      if (!_esEdicion && _solicitudCreadaId != null) {
+      // La solicitud fue creada correctamente.
+      // Si existe una fotografía, intentar subirla.
+      if (_solicitudCreadaId != null) {
         final subidaCorrecta = await _subirEvidenciaPendiente();
 
         if (!mounted) return;
 
         if (!subidaCorrecta) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              behavior: SnackBarBehavior.floating,
-              content: Text(
-                _errorEvidencia ??
-                    'La solicitud se creó, pero falló la fotografía.',
-              ),
-            ),
+          _mostrarAvisoEscritura(
+            _errorEvidencia ??
+                'La solicitud fue creada, pero no se pudo '
+                    'subir la fotografía.',
           );
+
+          // Conservar el ID y la fotografía para evitar
+          // crear una segunda solicitud al reintentar.
           return;
         }
       }
 
+      // Mostrar éxito únicamente después de una
+      // respuesta confirmada.
       if (_regresarAlListado) {
-        Navigator.pop(context, true);
-        return;
+        Navigator.of(context).pop(true);
+      } else {
+        _mostrarAvisoEscritura(
+          _esEdicion
+              ? 'Solicitud actualizada correctamente.'
+              : 'Solicitud creada correctamente.',
+        );
+
+        Navigator.of(context).pushReplacementNamed(AppRoutes.listado);
       }
-
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          behavior: SnackBarBehavior.floating,
-          content: Row(
-            children: [
-              Icon(Icons.check_circle_outline),
-              SizedBox(width: 10),
-              Expanded(child: Text('Solicitud registrada correctamente.')),
-            ],
-          ),
-        ),
-      );
-
-      unawaited(Navigator.pushReplacementNamed(context, AppRoutes.listado));
     } finally {
       if (mounted) {
         setState(() => _enviando = false);
@@ -701,11 +1162,98 @@ class _FormularioScreenState extends State<FormularioScreen> {
                 DropdownMenuItem<int>(value: cat.id, child: Text(cat.nombre)),
           )
           .toList(),
-      onChanged: _enviando
+      onChanged: _camposBloqueados
           ? null
           : (value) => setState(() => _categoriaSeleccionadaId = value),
       validator: (value) =>
           value == null ? 'Revisa este campo: selecciona una categoría' : null,
+    );
+  }
+
+  // ISSUE #41: Aviso visible dentro del formulario.
+  Widget _construirAvisoEscritura(SolicitudProvider provider) {
+    final conectividad = context.watch<ConectividadService?>();
+
+    final aviso = conectividad?.avisoEscritura;
+
+    final operacionIncierta = _tieneOperacionIncierta(provider);
+
+    if (aviso == null && !operacionIncierta) {
+      return const SizedBox.shrink();
+    }
+
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colores.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(
+            operacionIncierta
+                ? Icons.warning_amber_rounded
+                : Icons.wifi_off_rounded,
+            color: colores.onErrorContainer,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  operacionIncierta
+                      ? 'Operación sin confirmar'
+                      : 'Modo sin conexión',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onErrorContainer,
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  operacionIncierta
+                      ? 'No se pudo confirmar el envío anterior. '
+                            'No vuelvas a enviarlo sin comprobar '
+                            'la información registrada.'
+                      : '$aviso Puedes continuar capturando '
+                            'información sin perder los datos.',
+                  style: TextStyle(color: colores.onErrorContainer),
+                ),
+                // ISSUE #41: Permitir comprobar operaciones pendientes.
+                if (operacionIncierta) ...[
+                  const SizedBox(height: 10),
+
+                  OutlinedButton.icon(
+                    onPressed:
+                        _revisandoOperacion ||
+                            _enviando ||
+                            _subiendoEvidencia ||
+                            _seleccionandoImagen ||
+                            provider.escribiendo ||
+                            aviso != null
+                        ? null
+                        : _revisarOperacionIncierta,
+
+                    icon: const Icon(Icons.fact_check_outlined),
+
+                    label: Text(
+                      _revisandoOperacion
+                          ? 'Comprobando...'
+                          : 'Comprobar operación',
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ],
+      ),
     );
   }
 
@@ -752,7 +1300,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
         actions: [
           IconButton(
             tooltip: 'Limpiar campos',
-            onPressed: _enviando ? null : _limpiarFormulario,
+            onPressed: _camposBloqueados || _seleccionandoImagen
+                ? null
+                : _limpiarFormulario,
             icon: const Icon(Icons.cleaning_services_outlined),
           ),
         ],
@@ -809,6 +1359,8 @@ class _FormularioScreenState extends State<FormularioScreen> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
+                            // ISSUE #41: Mostrar el estado de conexión.
+                            _construirAvisoEscritura(solicitudProvider),
                             if (_hayErrorValidacion) ...[
                               Container(
                                 padding: const EdgeInsets.symmetric(
@@ -859,6 +1411,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             const SizedBox(height: 14),
                             CampoFormulario(
                               controller: _descripcionCtrl,
+                              enabled: !_camposBloqueados,
                               label: 'Descripción',
                               hint: 'Ej. Botellas de PET limpias en bolsas',
                               icono: Icons.description_outlined,
@@ -867,10 +1420,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                   ? IconButton(
                                       tooltip: 'Borrar descripción',
                                       icon: const Icon(Icons.close, size: 18),
-                                      onPressed: () {
-                                        _descripcionCtrl.clear();
-                                        setState(() {});
-                                      },
+                                      onPressed: _camposBloqueados
+                                          ? null
+                                          : () {
+                                              _descripcionCtrl.clear();
+                                              setState(() {});
+                                            },
                                     )
                                   : null,
                               validator: (v) =>
@@ -905,11 +1460,13 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                         texto,
                                         style: textTheme.labelSmall,
                                       ),
-                                      onPressed: () {
-                                        setState(() {
-                                          _descripcionCtrl.text = texto;
-                                        });
-                                      },
+                                      onPressed: _camposBloqueados
+                                          ? null
+                                          : () {
+                                              setState(() {
+                                                _descripcionCtrl.text = texto;
+                                              });
+                                            },
                                     ),
                                   )
                                   .toList(),
@@ -940,6 +1497,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                       ? 'Obteniendo...'
                                       : 'Usar mi ubicación',
                                 ),
+                              accionDerecha: TextButton.icon(
+                                onPressed: _camposBloqueados
+                                    ? null
+                                    : _llenarCoordenadasEjemplo,
+                                icon: const Icon(Icons.gps_fixed, size: 16),
+                                label: const Text('AGS'),
                               ),
                             ),
                             const SizedBox(height: 12),
@@ -950,6 +1513,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               icono: Icons.location_on_outlined,
                               validator: (v) =>
                                   _validarRequerido(v, 'la dirección'),
+                              enabled: !_camposBloqueados,
                             ),
                             const SizedBox(height: 14),
                             LayoutBuilder(
@@ -966,6 +1530,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                         signed: true,
                                       ),
                                   validator: _validarLatitud,
+                                  enabled: !_camposBloqueados,
                                 );
                                 final lngField = CampoFormulario(
                                   controller: _longitudCtrl,
@@ -978,6 +1543,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                         signed: true,
                                       ),
                                   validator: _validarLongitud,
+                                  enabled: !_camposBloqueados,
                                 );
 
                                 if (esAncho) {
@@ -1041,7 +1607,8 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
                                   if (_imagenSeleccionada != null) ...[
                                     FutureBuilder<Uint8List>(
-                                      future: _imagenSeleccionada!.readAsBytes(),
+                                      future: _imagenSeleccionada!
+                                          .readAsBytes(),
                                       builder: (context, snapshot) {
                                         if (snapshot.connectionState == ConnectionState.waiting) {
                                           return const IndicadorCargaAnimado(compacto: true);
@@ -1071,7 +1638,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                     Align(
                                       alignment: Alignment.centerRight,
                                       child: TextButton.icon(
-                                        onPressed: _quitarImagen,
+                                        onPressed: _fotografiaBloqueada
+                                            ? null
+                                            : _quitarImagen,
                                         icon: const Icon(Icons.delete_outline),
                                         label: const Text('Quitar fotografía'),
                                       ),
@@ -1091,7 +1660,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                     runSpacing: 10,
                                     children: [
                                       OutlinedButton.icon(
-                                        onPressed: _seleccionandoImagen
+                                        onPressed: _fotografiaBloqueada
                                             ? null
                                             : () => _seleccionarImagen(
                                                 usarCamara: true,
@@ -1102,7 +1671,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                         label: const Text('Tomar foto'),
                                       ),
                                       OutlinedButton.icon(
-                                        onPressed: _seleccionandoImagen
+                                        onPressed: _fotografiaBloqueada
                                             ? null
                                             : () => _seleccionarImagen(
                                                 usarCamara: false,
@@ -1141,8 +1710,20 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                   ? Icons.save_outlined
                                   : Icons.add_circle_outline,
                               cargando: _enviando || _subiendoEvidencia,
+                              // ISSUE #41: Evitar envíos simultáneos y permitir
+                              // reintentar fotografías sin depender de las categorías.
                               onPressed:
-                                  _categoriaValida(solicitudProvider) == null
+                                  _enviando ||
+                                      _subiendoEvidencia ||
+                                      _seleccionandoImagen ||
+                                      _revisandoOperacion ||
+                                      solicitudProvider.escribiendo ||
+                                      _tieneOperacionIncierta(
+                                        solicitudProvider,
+                                      ) ||
+                                      (_solicitudCreadaId == null &&
+                                          _categoriaValida(solicitudProvider) ==
+                                              null)
                                   ? null
                                   : _guardarSolicitud,
                             ),
@@ -1170,7 +1751,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               icono: _regresarAlListado
                                   ? Icons.close
                                   : Icons.list_alt,
-                              onPressed: _enviando
+                              onPressed:
+                                  _enviando ||
+                                      _subiendoEvidencia ||
+                                      _revisandoOperacion ||
+                                      _seleccionandoImagen ||
+                                      _tieneOperacionIncierta(solicitudProvider)
                                   ? null
                                   : () {
                                       if (_regresarAlListado) {
@@ -1195,6 +1781,14 @@ class _FormularioScreenState extends State<FormularioScreen> {
         ),
       ),
     );
-    return PopScope(canPop: !_enviando, child: pantalla);
+    return PopScope(
+      canPop:
+          !_enviando &&
+          !_subiendoEvidencia &&
+          !_revisandoOperacion &&
+          !_seleccionandoImagen &&
+          !_tieneOperacionIncierta(solicitudProvider),
+      child: pantalla,
+    );
   }
 }

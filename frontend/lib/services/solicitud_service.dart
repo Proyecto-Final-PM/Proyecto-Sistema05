@@ -46,6 +46,70 @@ class SolicitudService {
     );
   }
 
+  // ISSUE #41: Validar que una consulta de confirmación
+  // realmente provenga del servidor.
+  void _validarOrigenConsulta(
+    ResultadoConsulta<dynamic> resultado, {
+    required bool permitirCache,
+  }) {
+    if (!permitirCache && resultado.desdeCache) {
+      throw ApiException(
+        'No se pudo confirmar la información con el servidor.',
+        esErrorDeConexion: true,
+      );
+    }
+  }
+
+  // ISSUE #41: Validar la respuesta de creación o actualización.
+  // Una respuesta inválida no significa necesariamente
+  // que el servidor no haya realizado la operación.
+  Solicitud _validarRespuestaEscritura(
+    dynamic respuesta, {
+    required String operacion,
+    int? idEsperado,
+  }) {
+    final datos = respuesta is Map && respuesta['solicitud'] is Map
+        ? respuesta['solicitud']
+        : respuesta;
+
+    if (datos is! Map) {
+      throw ApiException(
+        'No se pudo confirmar la operación de $operacion. '
+        'Verifica la información con el servidor.',
+        resultadoIncierto: true,
+      );
+    }
+
+    try {
+      final id = datos['id'];
+
+      if (id is! int || id <= 0) {
+        throw const FormatException('Identificador de solicitud inválido.');
+      }
+
+      if (idEsperado != null && id != idEsperado) {
+        throw const FormatException(
+          'El identificador no corresponde a la solicitud.',
+        );
+      }
+
+      final solicitud = Solicitud.fromJson(Map<String, dynamic>.from(datos));
+
+      if (solicitud.id != id) {
+        throw const FormatException('La solicitud recibida no es válida.');
+      }
+
+      return solicitud;
+    } catch (_) {
+      throw ApiException(
+        'El servidor respondió a la operación de $operacion, '
+        'pero no fue posible confirmar sus datos. '
+        'Verifica la solicitud antes de volver a enviar.',
+        resultadoIncierto: true,
+      );
+    }
+  }
+
   // Listar solicitudes con búsqueda y filtros.
   Future<List<Solicitud>> listarSolicitudes({
     String? busqueda,
@@ -106,6 +170,28 @@ class SolicitudService {
     return _convertirResultado(resultado, solicitudes);
   }
 
+  // ISSUE #41: Consultar directamente al servidor.
+  // No utilizar información almacenada para comprobar
+  // una operación de escritura con resultado incierto.
+  Future<List<Solicitud>> listarSolicitudesDesdeServidor() async {
+    final resultado = await _apiService.getConMetadatos(
+      '/solicitudes',
+      permitirCache: false,
+    );
+
+    _validarOrigenConsulta(resultado, permitirCache: false);
+
+    final respuesta = resultado.datos;
+
+    if (respuesta is! List) {
+      throw ApiException('La respuesta de solicitudes no es válida.');
+    }
+
+    return respuesta
+        .map((json) => Solicitud.fromJson(Map<String, dynamic>.from(json)))
+        .toList();
+  }
+
   // Crear una nueva solicitud.
   Future<Solicitud> crearSolicitud({
     required int categoriaId,
@@ -125,17 +211,9 @@ class SolicitudService {
       },
     );
 
-    if (respuesta is Map && respuesta['solicitud'] is Map) {
-      return Solicitud.fromJson(
-        Map<String, dynamic>.from(respuesta['solicitud']),
-      );
-    }
-
-    if (respuesta is Map) {
-      return Solicitud.fromJson(Map<String, dynamic>.from(respuesta));
-    }
-
-    throw ApiException('No se pudo crear la solicitud.');
+    // ISSUE #41: Confirmar la respuesta antes de
+    // informar que la solicitud fue creada.
+    return _validarRespuestaEscritura(respuesta, operacion: 'creación');
   }
 
   // Actualizar una solicitud existente.
@@ -158,17 +236,13 @@ class SolicitudService {
       },
     );
 
-    if (respuesta is Map && respuesta['solicitud'] is Map) {
-      return Solicitud.fromJson(
-        Map<String, dynamic>.from(respuesta['solicitud']),
-      );
-    }
-
-    if (respuesta is Map) {
-      return Solicitud.fromJson(Map<String, dynamic>.from(respuesta));
-    }
-
-    throw ApiException('No se pudo actualizar la solicitud.');
+    // ISSUE #41: Comprobar que el servidor confirmó
+    // la actualización de la solicitud correspondiente.
+    return _validarRespuestaEscritura(
+      respuesta,
+      operacion: 'actualización',
+      idEsperado: id,
+    );
   }
 
   // Obtener el detalle de una solicitud.
@@ -184,6 +258,26 @@ class SolicitudService {
   ) async {
     final resultado = await _apiService.getConMetadatos('/solicitudes/$id');
 
+    final solicitud = _convertirDetalle(resultado, id);
+
+    return _convertirResultado(resultado, solicitud);
+  }
+
+  // ISSUE #41: Obtener una solicitud directamente del servidor.
+  // Se utilizará para comprobar ediciones y cancelaciones.
+  Future<Solicitud> obtenerSolicitudDesdeServidor(int id) async {
+    final resultado = await _apiService.getConMetadatos(
+      '/solicitudes/$id',
+      permitirCache: false,
+    );
+
+    _validarOrigenConsulta(resultado, permitirCache: false);
+
+    return _convertirDetalle(resultado, id);
+  }
+
+  // Convertir y validar el detalle recibido.
+  Solicitud _convertirDetalle(ResultadoConsulta<dynamic> resultado, int id) {
     final respuesta = resultado.datos;
 
     if (respuesta is! Map) {
@@ -196,7 +290,7 @@ class SolicitudService {
       throw ApiException('La solicitud recibida no corresponde al ID.');
     }
 
-    return _convertirResultado(resultado, solicitud);
+    return solicitud;
   }
 
   // Obtener el historial de una solicitud.
@@ -228,6 +322,7 @@ class SolicitudService {
   }
 
   // Cancelar una solicitud.
+  // ApiService únicamente acepta respuestas HTTP 2xx.
   Future<void> cancelarSolicitud(int id) async {
     await _apiService.patch('/solicitudes/$id/cancelar');
   }
@@ -272,17 +367,35 @@ class SolicitudService {
       '/solicitudes/$solicitudId/evidencias',
     );
 
+    final evidencias = _convertirEvidencias(resultado);
+
+    return _convertirResultado(resultado, evidencias);
+  }
+
+  // ISSUE #41: Consultar las evidencias registradas
+  // directamente en el servidor.
+  Future<List<Evidencia>> listarEvidenciasDesdeServidor(int solicitudId) async {
+    final resultado = await _apiService.getConMetadatos(
+      '/solicitudes/$solicitudId/evidencias',
+      permitirCache: false,
+    );
+
+    _validarOrigenConsulta(resultado, permitirCache: false);
+
+    return _convertirEvidencias(resultado);
+  }
+
+  // Convertir la respuesta de evidencias.
+  List<Evidencia> _convertirEvidencias(ResultadoConsulta<dynamic> resultado) {
     final respuesta = resultado.datos;
 
     if (respuesta is! List) {
       throw ApiException('La respuesta de evidencias no es válida.');
     }
 
-    final evidencias = respuesta
+    return respuesta
         .map((json) => Evidencia.fromJson(Map<String, dynamic>.from(json)))
         .toList();
-
-    return _convertirResultado(resultado, evidencias);
   }
 
   // Construir la URL completa de una evidencia.

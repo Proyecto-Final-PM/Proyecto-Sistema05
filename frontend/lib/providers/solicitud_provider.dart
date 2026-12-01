@@ -10,6 +10,7 @@ import '../models/solicitud.dart';
 import '../services/api_service.dart';
 import '../services/solicitud_service.dart';
 import '../models/enums.dart';
+import '../services/conectividad_service.dart';
 
 // ISSUE #40: Estado independiente de cada consulta.
 class EstadoConsulta {
@@ -58,6 +59,116 @@ class SolicitudProvider extends ChangeNotifier {
     : _solicitudService = solicitudService ?? SolicitudService();
 
   final SolicitudService _solicitudService;
+
+  // ISSUE #41: Control centralizado de escrituras.
+  ConectividadService? _conectividadService;
+
+  bool _escribiendo = false;
+
+  ApiException? _errorEscritura;
+
+  // Operaciones cuyo resultado no ha sido confirmado.
+  final Set<String> _escriturasInciertas = <String>{};
+
+  // ISSUE #41: Operaciones inciertas que ya fueron
+  // consultadas directamente con el servidor.
+  final Set<String> _escriturasRevisadas = <String>{};
+
+  bool get escribiendo => _escribiendo;
+
+  ApiException? get errorEscritura => _errorEscritura;
+
+  bool get creacionIncierta => _escriturasInciertas.contains('crear');
+
+  bool edicionIncierta(int id) => _escriturasInciertas.contains('editar:$id');
+
+  bool cancelacionIncierta(int id) =>
+      _escriturasInciertas.contains('cancelar:$id');
+
+  bool evidenciaIncierta(int id) =>
+      _escriturasInciertas.contains('evidencia:$id');
+
+  String? get avisoEscritura => _conectividadService?.avisoEscritura;
+
+  bool get escriturasRestringidas =>
+      _conectividadService?.escriturasRestringidas ?? false;
+
+  // Vincular el servicio de conectividad con el provider.
+  void vincularConectividad(ConectividadService servicio) {
+    _conectividadService = servicio;
+  }
+
+  // ISSUE #41: Verificar las condiciones antes de escribir.
+  bool _iniciarEscritura(String operacion) {
+    if (_disposed || _escribiendo) {
+      return false;
+    }
+
+    _errorEscritura = null;
+
+    if (_escriturasInciertas.contains(operacion)) {
+      _errorEscritura = ApiException(
+        'Existe una operación anterior sin confirmar. '
+        'Comprueba la información registrada antes de volver a enviar.',
+        resultadoIncierto: true,
+      );
+
+      notifyListeners();
+
+      return false;
+    }
+
+    try {
+      _conectividadService?.verificarConexionParaEscritura();
+    } on ApiException catch (error) {
+      _errorEscritura = error;
+
+      notifyListeners();
+
+      return false;
+    }
+
+    _escribiendo = true;
+
+    notifyListeners();
+
+    return true;
+  }
+
+  // ISSUE #41: Registrar errores sin modificar
+  // los estados independientes de las consultas.
+  void _registrarErrorEscritura(Object error, String operacion) {
+    final apiError = error is ApiException
+        ? error
+        : ApiException(
+            'Ocurrió un error inesperado durante la operación. '
+            'No se pudo confirmar el resultado.',
+            resultadoIncierto: true,
+          );
+
+    _errorEscritura = apiError;
+
+    if (apiError.resultadoIncierto) {
+      _escriturasInciertas.add(operacion);
+
+      // Cada nuevo fallo requiere una nueva comprobación.
+      _escriturasRevisadas.remove(operacion);
+    }
+
+    _conectividadService?.registrarErrorEscritura(apiError);
+
+    notifyListeners();
+  }
+
+  // ISSUE #41: Liberar el bloqueo únicamente
+  // si la operación pertenece a la sesión actual.
+  void _finalizarEscritura(int versionSesion) {
+    if (!_sesionVigente(versionSesion)) return;
+
+    _escribiendo = false;
+
+    notifyListeners();
+  }
 
   // ISSUE #40: Metadatos independientes de cada recurso.
   final estadoListado = EstadoConsulta();
@@ -339,19 +450,32 @@ class SolicitudProvider extends ChangeNotifier {
 
   // Cargar solicitudes sin filtros para calcular el resumen principal.
   Future<void> cargarResumen() async {
-    if (_cargandoResumen) return;
+    if (_disposed || _cargandoResumen) return;
+
+    final versionSesion = _versionSesion;
 
     _cargandoResumen = true;
+
     _errorResumen = null;
+
     notifyListeners();
 
     try {
-      _solicitudesResumen = await _solicitudService.listarSolicitudes();
+      final solicitudes = await _solicitudService.listarSolicitudes();
+
+      if (!_sesionVigente(versionSesion)) return;
+
+      _solicitudesResumen = solicitudes;
     } catch (e) {
+      if (!_sesionVigente(versionSesion)) return;
+
       _errorResumen = _mensajeError(e);
     } finally {
-      _cargandoResumen = false;
-      notifyListeners();
+      if (_sesionVigente(versionSesion)) {
+        _cargandoResumen = false;
+
+        notifyListeners();
+      }
     }
   }
 
@@ -398,7 +522,8 @@ class SolicitudProvider extends ChangeNotifier {
     return solicitud != null;
   }
 
-  // Crear solicitud y devolver el objeto para obtener su ID.
+  // ISSUE #41: Crear una solicitud evitando envíos simultáneos
+  // y conservando los errores de escritura.
   Future<Solicitud?> crearSolicitudConResultado({
     required int categoriaId,
     required String descripcion,
@@ -407,12 +532,13 @@ class SolicitudProvider extends ChangeNotifier {
     required double longitud,
     bool refrescarListado = true,
   }) async {
-    if (_disposed) return null;
+    const operacion = 'crear';
 
     final versionSesion = _versionSesion;
 
-    _errorSolicitudes = null;
-    notifyListeners();
+    if (!_iniciarEscritura(operacion)) {
+      return null;
+    }
 
     try {
       final solicitud = await _solicitudService.crearSolicitud(
@@ -425,6 +551,8 @@ class SolicitudProvider extends ChangeNotifier {
 
       if (!_sesionVigente(versionSesion)) return null;
 
+      _escriturasInciertas.remove(operacion);
+
       if (refrescarListado) {
         await cargarSolicitudes();
       }
@@ -435,24 +563,26 @@ class SolicitudProvider extends ChangeNotifier {
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return null;
 
-      _errorSolicitudes = _mensajeError(e);
-      notifyListeners();
+      _registrarErrorEscritura(e, operacion);
 
       return null;
+    } finally {
+      _finalizarEscritura(versionSesion);
     }
   }
 
-  // Subir fotografía como evidencia de una solicitud.
+  // ISSUE #41: Subir evidencia evitando envíos simultáneos.
   Future<bool> subirEvidencia({
     required int solicitudId,
     required XFile imagen,
   }) async {
-    if (_disposed) return false;
+    final operacion = 'evidencia:$solicitudId';
 
     final versionSesion = _versionSesion;
 
-    _errorSolicitudes = null;
-    notifyListeners();
+    if (!_iniciarEscritura(operacion)) {
+      return false;
+    }
 
     try {
       await _solicitudService.subirEvidencia(
@@ -462,19 +592,22 @@ class SolicitudProvider extends ChangeNotifier {
 
       if (!_sesionVigente(versionSesion)) return false;
 
+      _escriturasInciertas.remove(operacion);
+
       return true;
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return false;
 
-      _errorSolicitudes = _mensajeError(e);
-      notifyListeners();
+      _registrarErrorEscritura(e, operacion);
 
       return false;
+    } finally {
+      _finalizarEscritura(versionSesion);
     }
   }
 
-  // Actualizar solicitud existente y refrescar
-  // el listado y el detalle.
+  // ISSUE #41: Actualizar una solicitud conservando
+  // los errores y evitando operaciones duplicadas.
   Future<bool> actualizarSolicitud({
     required int id,
     required int categoriaId,
@@ -483,13 +616,13 @@ class SolicitudProvider extends ChangeNotifier {
     required double latitud,
     required double longitud,
   }) async {
-    if (_disposed) return false;
+    final operacion = 'editar:$id';
 
     final versionSesion = _versionSesion;
 
-    _errorSolicitudes = null;
-
-    notifyListeners();
+    if (!_iniciarEscritura(operacion)) {
+      return false;
+    }
 
     try {
       await _solicitudService.actualizarSolicitud(
@@ -503,6 +636,8 @@ class SolicitudProvider extends ChangeNotifier {
 
       if (!_sesionVigente(versionSesion)) return false;
 
+      _escriturasInciertas.remove(operacion);
+
       await cargarSolicitudes();
 
       if (!_sesionVigente(versionSesion)) return false;
@@ -515,11 +650,11 @@ class SolicitudProvider extends ChangeNotifier {
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return false;
 
-      _errorSolicitudes = _mensajeError(e);
-
-      notifyListeners();
+      _registrarErrorEscritura(e, operacion);
 
       return false;
+    } finally {
+      _finalizarEscritura(versionSesion);
     }
   }
 
@@ -758,8 +893,8 @@ class SolicitudProvider extends ChangeNotifier {
       return false;
     }
 
-    // Evitar interferir con una cancelación en curso.
-    if (_cancelando) {
+    // ISSUE #41: Evitar interferir con escrituras en curso.
+    if (_cancelando || _escribiendo) {
       return false;
     }
 
@@ -829,14 +964,28 @@ class SolicitudProvider extends ChangeNotifier {
     }
   }
 
-  // Cancelar solicitud.
+  // ISSUE #41: Cancelar una solicitud únicamente
+  // cuando sea posible comunicarse con el servidor.
   Future<bool> cancelarSolicitud(int id) async {
-    if (_disposed || _cancelando) return false;
+    if (_disposed || _cancelando || _escribiendo) {
+      return false;
+    }
+
+    final operacion = 'cancelar:$id';
 
     final versionSesion = _versionSesion;
 
-    _cancelando = true;
     _errorCancelacion = null;
+
+    if (!_iniciarEscritura(operacion)) {
+      _errorCancelacion = _errorEscritura?.message;
+
+      notifyListeners();
+
+      return false;
+    }
+
+    _cancelando = true;
 
     notifyListeners();
 
@@ -845,12 +994,12 @@ class SolicitudProvider extends ChangeNotifier {
 
       if (!_sesionVigente(versionSesion)) return false;
 
-      // Actualizar listado después de cancelar.
+      _escriturasInciertas.remove(operacion);
+
       await cargarSolicitudes();
 
       if (!_sesionVigente(versionSesion)) return false;
 
-      // Actualizar detalle e historial si corresponde.
       if (_solicitudSeleccionada?.id == id) {
         await cargarDetalle(id);
 
@@ -865,15 +1014,229 @@ class SolicitudProvider extends ChangeNotifier {
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return false;
 
-      _errorCancelacion = _mensajeError(e);
+      _registrarErrorEscritura(e, operacion);
+
+      _errorCancelacion = _errorEscritura?.message;
 
       return false;
     } finally {
       if (_sesionVigente(versionSesion)) {
         _cancelando = false;
 
+        _finalizarEscritura(versionSesion);
+      }
+    }
+  }
+
+  // ISSUE #41: Consultar directamente al servidor
+  // para resolver una operación incierta.
+  Future<T> _revisarEscritura<T>(
+    String operacion,
+    Future<T> Function() consultar,
+  ) async {
+    if (_disposed || _escribiendo || _recuperandoConexion) {
+      throw ApiException('Existe otra operación en curso. Espera un momento.');
+    }
+
+    final versionSesion = _versionSesion;
+
+    _escriturasRevisadas.remove(operacion);
+
+    _escribiendo = true;
+    _errorEscritura = null;
+
+    notifyListeners();
+
+    try {
+      final resultado = await consultar();
+
+      if (!_sesionVigente(versionSesion)) {
+        throw ApiException('La sesión cambió durante la consulta.');
+      }
+
+      if (_escriturasInciertas.contains(operacion)) {
+        _escriturasRevisadas.add(operacion);
+      }
+
+      return resultado;
+    } catch (error) {
+      if (_sesionVigente(versionSesion)) {
+        final apiError = error is ApiException
+            ? error
+            : ApiException(
+                'No se pudo comprobar la operación '
+                'con el servidor.',
+              );
+
+        _errorEscritura = apiError;
+
+        _conectividadService?.registrarErrorEscritura(apiError);
+
         notifyListeners();
       }
+
+      rethrow;
+    } finally {
+      _finalizarEscritura(versionSesion);
+    }
+  }
+
+  // ISSUE #41: Consultar las solicitudes registradas
+  // sin utilizar información almacenada en caché.
+  Future<List<Solicitud>> consultarCreacionIncierta() {
+    return _revisarEscritura(
+      'crear',
+      () => _solicitudService.listarSolicitudesDesdeServidor(),
+    );
+  }
+
+  // ISSUE #41: Consultar el estado real de una solicitud.
+  Future<Solicitud> consultarSolicitudConfirmada(int id) {
+    return _revisarEscritura(
+      'editar:$id',
+      () => _solicitudService.obtenerSolicitudDesdeServidor(id),
+    );
+  }
+
+  // ISSUE #41: Consultar las evidencias reales
+  // registradas en el servidor.
+  Future<List<Evidencia>> consultarEvidenciasConfirmadas(int id) {
+    return _revisarEscritura(
+      'evidencia:$id',
+      () => _solicitudService.listarEvidenciasDesdeServidor(id),
+    );
+  }
+
+  // ISSUE #41: Resolver el bloqueo solamente después
+  // de realizar una consulta real al servidor.
+  bool _resolverEscrituraRevisada(String operacion) {
+    if (_disposed ||
+        _escribiendo ||
+        _recuperandoConexion ||
+        escriturasRestringidas) {
+      return false;
+    }
+
+    if (!_escriturasInciertas.contains(operacion) ||
+        !_escriturasRevisadas.contains(operacion)) {
+      return false;
+    }
+
+    _escriturasInciertas.remove(operacion);
+    _escriturasRevisadas.remove(operacion);
+
+    _errorEscritura = null;
+
+    if (operacion.startsWith('cancelar:')) {
+      _errorCancelacion = null;
+    }
+
+    notifyListeners();
+
+    return true;
+  }
+
+  // ISSUE #41: Resolver una creación después de revisar
+  // las solicitudes registradas y confirmar la decisión.
+  bool resolverCreacionIncierta({required bool confirmadoPorUsuario}) {
+    if (!confirmadoPorUsuario) return false;
+
+    return _resolverEscrituraRevisada('crear');
+  }
+
+  // ISSUE #41: Resolver una edición después de consultar
+  // los datos actuales de la solicitud.
+  bool resolverEdicionIncierta(int id, {required bool confirmadoPorUsuario}) {
+    if (!confirmadoPorUsuario) return false;
+
+    return _resolverEscrituraRevisada('editar:$id');
+  }
+
+  // ISSUE #41: Resolver una evidencia después de revisar
+  // las fotografías registradas.
+  bool resolverEvidenciaIncierta(int id, {required bool confirmadoPorUsuario}) {
+    if (!confirmadoPorUsuario) return false;
+
+    return _resolverEscrituraRevisada('evidencia:$id');
+  }
+
+  // ISSUE #41: Consultar una cancelación incierta
+  // directamente con el servidor.
+  Future<Solicitud> consultarCancelacionIncierta(int id) {
+    return _revisarEscritura(
+      'cancelar:$id',
+      () => _solicitudService.obtenerSolicitudDesdeServidor(id),
+    );
+  }
+
+  // ISSUE #41: Autorizar un nuevo intento de cancelación
+  // únicamente después de revisar el estado actual.
+  bool resolverCancelacionIncierta(
+    int id, {
+    required bool confirmadoPorUsuario,
+  }) {
+    if (!confirmadoPorUsuario) return false;
+
+    return _resolverEscrituraRevisada('cancelar:$id');
+  }
+
+  // ISSUE #41: Comprobar una cancelación incierta
+  // sin volver a enviar el PATCH.
+  Future<bool> confirmarCancelacion(int id) async {
+    if (_disposed || _escribiendo || !cancelacionIncierta(id)) {
+      return false;
+    }
+
+    final versionSesion = _versionSesion;
+
+    try {
+      final solicitud = await consultarCancelacionIncierta(id);
+
+      if (!_sesionVigente(versionSesion)) return false;
+
+      if (!solicitud.cancelada) {
+        _errorEscritura = ApiException(
+          'La solicitud todavía aparece como no cancelada. '
+          'Revisa su estado antes de autorizar otro intento.',
+          resultadoIncierto: true,
+        );
+
+        _errorCancelacion = _errorEscritura?.message;
+
+        notifyListeners();
+
+        return false;
+      }
+
+      // El servidor confirma que la solicitud está cancelada.
+      if (!_resolverEscrituraRevisada('cancelar:$id')) {
+        return false;
+      }
+
+      await cargarSolicitudes();
+
+      if (!_sesionVigente(versionSesion)) return false;
+
+      if (_solicitudSeleccionada?.id == id) {
+        await cargarDetalle(id);
+
+        if (!_sesionVigente(versionSesion)) return false;
+
+        if (_solicitudSeleccionada?.id == id) {
+          await cargarHistorial(id);
+        }
+      }
+
+      return _sesionVigente(versionSesion);
+    } catch (error) {
+      if (!_sesionVigente(versionSesion)) return false;
+
+      _errorCancelacion =
+          _errorEscritura?.message ?? 'No se pudo comprobar la cancelación.';
+
+      notifyListeners();
+
+      return false;
     }
   }
 
@@ -922,6 +1285,21 @@ class SolicitudProvider extends ChangeNotifier {
     if (_disposed) return;
 
     _versionSesion++;
+
+    // ISSUE #41: Limpiar los estados de escritura.
+    _escribiendo = false;
+
+    _errorEscritura = null;
+
+    _escriturasInciertas.clear();
+    _escriturasRevisadas.clear();
+
+    // Limpiar también los datos del resumen principal.
+    _solicitudesResumen = [];
+
+    _cargandoResumen = false;
+
+    _errorResumen = null;
 
     // Invalidar la recuperación de la sesión anterior.
     _idDetalleConsultado = null;

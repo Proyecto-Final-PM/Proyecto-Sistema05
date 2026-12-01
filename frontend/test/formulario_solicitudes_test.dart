@@ -15,6 +15,13 @@ import 'package:frontend/services/api_service.dart';
 import 'package:frontend/services/solicitud_service.dart';
 import 'package:provider/provider.dart';
 import 'package:frontend/providers/shake_provider.dart';
+import 'package:frontend/services/conectividad_service.dart';
+import 'package:frontend/models/evidencia.dart';
+
+import 'dart:convert';
+
+import 'package:image_picker/image_picker.dart';
+import 'package:frontend/services/imagen_service.dart';
 
 const papel = Categoria(id: 9, nombre: 'Papel');
 const vidrio = Categoria(id: 23, nombre: 'Vidrio');
@@ -43,6 +50,33 @@ class SesionDePrueba extends AuthProvider {
   final Usuario? usuario;
 }
 
+// ISSUE #41: Simular una fotografía sin abrir
+// la cámara o galería del dispositivo.
+class ImagenServiceDePrueba extends ImagenService {
+  int selecciones = 0;
+
+  final XFile fotografia = XFile.fromData(
+    base64Decode(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0'
+      'lEQVR42mP8/x8AAwMCAO+jR1sAAAAASUVORK5CYII=',
+    ),
+    name: 'fotografia_prueba.png',
+    mimeType: 'image/png',
+  );
+
+  @override
+  Future<XFile?> seleccionarGaleria() async {
+    selecciones++;
+    return fotografia;
+  }
+
+  @override
+  Future<XFile?> tomarFotografia() async {
+    selecciones++;
+    return fotografia;
+  }
+}
+
 class ServicioDePrueba extends SolicitudService {
   ServicioDePrueba(this.fila);
 
@@ -54,6 +88,95 @@ class ServicioDePrueba extends SolicitudService {
   int lecturasListado = 0;
   int creaciones = 0;
   int ediciones = 0;
+
+  // ISSUE #41: Simular una escritura registrada
+  // cuya respuesta no llega al dispositivo.
+  bool guardarAntesDeFallar = false;
+
+  int comprobacionesServidor = 0;
+
+  // ISSUE #41: Simular la subida de evidencias.
+  ApiException? errorEvidencia;
+
+  Completer<void>? esperaEvidencia;
+
+  int subidasEvidencia = 0;
+
+  final List<int> solicitudesConEvidencia = [];
+
+  final List<XFile> fotografiasEnviadas = [];
+
+  bool registrarEvidenciaAntesDeFallar = false;
+
+  int comprobacionesEvidencias = 0;
+
+  final List<Evidencia> evidenciasRegistradas = [];
+
+  @override
+  Future<List<Evidencia>> listarEvidenciasDesdeServidor(int solicitudId) async {
+    comprobacionesEvidencias++;
+
+    return evidenciasRegistradas
+        .where((e) => e.solicitudId == solicitudId)
+        .toList();
+  }
+
+  @override
+  Future<dynamic> subirEvidencia({
+    required int solicitudId,
+    required XFile imagen,
+  }) async {
+    subidasEvidencia++;
+
+    solicitudesConEvidencia.add(solicitudId);
+    fotografiasEnviadas.add(imagen);
+
+    await esperaEvidencia?.future;
+
+    if (!registrarEvidenciaAntesDeFallar) {
+      if (errorEvidencia case final error?) {
+        throw error;
+      }
+    }
+
+    final evidencia = Evidencia(
+      id: evidenciasRegistradas.length + 1,
+      solicitudId: solicitudId,
+      usuarioId: 1,
+      url: '/api/evidencias/1/archivo',
+      fechaSubida: DateTime.utc(2026, 11, 30),
+    );
+
+    evidenciasRegistradas.add(evidencia);
+
+    // Simular que el servidor registra la fotografia,
+    // pero el dispositivo no recibe la respuesta.
+    if (errorEvidencia case final error?) {
+      throw error;
+    }
+
+    return {
+      'mensaje': 'Evidencia registrada correctamente',
+      'evidencia': evidencia.toJson(),
+    };
+  }
+
+  @override
+  Future<List<Solicitud>> listarSolicitudesDesdeServidor() async {
+    comprobacionesServidor++;
+    return [fila];
+  }
+
+  @override
+  Future<Solicitud> obtenerSolicitudDesdeServidor(int id) async {
+    comprobacionesServidor++;
+
+    if (fila.id != id) {
+      throw ApiException('Solicitud no encontrada', statusCode: 404);
+    }
+
+    return fila;
+  }
 
   @override
   Future<List<Categoria>> listarCategorias() async {
@@ -141,7 +264,13 @@ class ServicioDePrueba extends SolicitudService {
     double longitud,
   ) async {
     await esperaGuardado?.future;
-    if (errorGuardar case final error?) throw error;
+
+    if (!guardarAntesDeFallar) {
+      if (errorGuardar case final error?) {
+        throw error;
+      }
+    }
+
     fila = Solicitud(
       id: id,
       usuarioId: 1,
@@ -153,6 +282,11 @@ class ServicioDePrueba extends SolicitudService {
       estado: EstadoSolicitud.solicitada,
       cancelada: false,
     );
+
+    if (errorGuardar case final error?) {
+      throw error;
+    }
+
     return fila;
   }
 }
@@ -162,6 +296,7 @@ Future<void> abrirListado(
   ServicioDePrueba servicio, {
   RolUsuario? rol = RolUsuario.usuario,
   Widget inicio = const ListadoScreen(),
+  ConectividadService? conectividad,
 }) async {
   tester.view.physicalSize = const Size(1200, 1250);
   tester.view.devicePixelRatio = 1;
@@ -179,13 +314,27 @@ Future<void> abrirListado(
                 : Usuario(id: 1, nombre: 'Cuenta', correo: '', rol: rol),
           ),
         ),
+
         ChangeNotifierProvider(
-          create: (_) => SolicitudProvider(solicitudService: servicio),
+          create: (_) {
+            final provider = SolicitudProvider(solicitudService: servicio);
+
+            if (conectividad != null) {
+              provider.vincularConectividad(conectividad);
+            }
+
+            return provider;
+          },
         ),
 
-        // Corrección: registrar ShakeProvider
-        // para las pruebas de ListadoScreen.
         ChangeNotifierProvider<ShakeProvider>(create: (_) => ShakeProvider()),
+
+        // ISSUE #41: Inyectar conectividad simulada
+        // solamente cuando la prueba lo requiera.
+        if (conectividad != null)
+          ChangeNotifierProvider<ConectividadService>.value(
+            value: conectividad,
+          ),
       ],
       child: MaterialApp(home: inicio, routes: AppRoutes.routes),
     ),
@@ -209,6 +358,55 @@ Future<void> elegirVidrio(WidgetTester tester) async {
   await tester.pumpAndSettle();
   await tester.tap(find.text('Vidrio').last);
   await tester.pumpAndSettle();
+}
+
+Future<void> capturarSolicitudPrueba(WidgetTester tester) async {
+  await elegirVidrio(tester);
+
+  await tester.enterText(campo(0), 'Frascos limpios ISSUE 41');
+
+  await tester.enterText(campo(1), 'Calle nueva');
+
+  await tester.enterText(campo(2), '21');
+  await tester.enterText(campo(3), '-102');
+}
+
+void comprobarCamposConservados(WidgetTester tester) {
+  expect(
+    tester.widget<TextFormField>(campo(0)).controller!.text,
+    'Frascos limpios ISSUE 41',
+  );
+
+  expect(
+    tester.widget<TextFormField>(campo(1)).controller!.text,
+    'Calle nueva',
+  );
+
+  expect(tester.widget<TextFormField>(campo(2)).controller!.text, '21');
+
+  expect(tester.widget<TextFormField>(campo(3)).controller!.text, '-102');
+
+  expect(tester.state<FormFieldState<int>>(selector).value, vidrio.id);
+}
+
+Future<void> abrirFormularioConFotografia(
+  WidgetTester tester,
+  ServicioDePrueba servicio,
+  ImagenServiceDePrueba imagenService,
+) async {
+  await abrirListado(
+    tester,
+    servicio,
+    inicio: FormularioScreen(imagenService: imagenService),
+  );
+
+  await capturarSolicitudPrueba(tester);
+
+  await pulsar(tester, 'Galería');
+
+  expect(imagenService.selecciones, 1);
+
+  expect(find.byType(Image), findsWidgets);
 }
 
 void main() {
@@ -476,5 +674,547 @@ void main() {
     expect(servicio.lecturasListado, 1);
     expect(find.byType(ListadoScreen), findsOneWidget);
     expect(find.text('Frascos limpios'), findsOneWidget);
+  });
+
+  group('ISSUE #41 - Conservacion del formulario', () {
+    testWidgets('37. Crear sin conexion conserva todos los campos', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud());
+      final conectividad = ConectividadService();
+
+      addTearDown(conectividad.dispose);
+
+      await abrirListado(tester, servicio, conectividad: conectividad);
+
+      await pulsar(tester, 'Nueva solicitud');
+      await capturarSolicitudPrueba(tester);
+
+      conectividad.marcarSinConexion();
+      await tester.pumpAndSettle();
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 0);
+
+      expect(find.byType(FormularioScreen), findsOneWidget);
+
+      expect(find.text('Modo sin conexión'), findsWidgets);
+
+      comprobarCamposConservados(tester);
+
+      expect(find.text('Solicitud registrada correctamente.'), findsNothing);
+    });
+
+    testWidgets('38. Editar sin conexion conserva las modificaciones', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud());
+      final conectividad = ConectividadService();
+
+      addTearDown(conectividad.dispose);
+
+      await abrirListado(tester, servicio, conectividad: conectividad);
+
+      await pulsar(tester, 'Editar');
+      await capturarSolicitudPrueba(tester);
+
+      conectividad.marcarSinConexion();
+      await tester.pumpAndSettle();
+
+      await pulsar(tester, 'Guardar cambios');
+
+      expect(servicio.ediciones, 0);
+
+      expect(servicio.fila.descripcion, 'Papel para reciclar');
+
+      expect(find.byType(FormularioScreen), findsOneWidget);
+
+      comprobarCamposConservados(tester);
+
+      expect(find.text('Solicitud actualizada correctamente.'), findsNothing);
+    });
+
+    testWidgets('39. Recuperar conexion permite guardar los datos', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud());
+      final conectividad = ConectividadService();
+
+      addTearDown(conectividad.dispose);
+
+      await abrirListado(tester, servicio, conectividad: conectividad);
+
+      await pulsar(tester, 'Nueva solicitud');
+      await capturarSolicitudPrueba(tester);
+
+      conectividad.marcarSinConexion();
+      await tester.pumpAndSettle();
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 0);
+
+      comprobarCamposConservados(tester);
+
+      conectividad.configurarRecuperacion(() async => true);
+
+      expect(await conectividad.reintentarConexion(), isTrue);
+
+      await tester.pumpAndSettle();
+
+      comprobarCamposConservados(tester);
+
+      // Recuperar conexion no envia automaticamente.
+      expect(servicio.creaciones, 0);
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 1);
+
+      expect(servicio.fila.descripcion, 'Frascos limpios ISSUE 41');
+
+      expect(servicio.fila.categoriaId, vidrio.id);
+      expect(servicio.fila.direccion, 'Calle nueva');
+
+      expect(find.byType(ListadoScreen), findsOneWidget);
+    });
+
+    testWidgets('40. Error 500 no muestra confirmacion de exito', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud())
+        ..errorGuardar = ApiException(
+          'Error interno del servidor',
+          statusCode: 500,
+          resultadoIncierto: true,
+        );
+
+      await abrirListado(tester, servicio);
+
+      await pulsar(tester, 'Nueva solicitud');
+      await capturarSolicitudPrueba(tester);
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 1);
+
+      expect(find.text('Error interno del servidor'), findsOneWidget);
+
+      expect(find.text('Operacion sin confirmar'), findsNothing);
+
+      expect(find.text('Operación sin confirmar'), findsOneWidget);
+
+      expect(find.text('Solicitud registrada correctamente.'), findsNothing);
+
+      comprobarCamposConservados(tester);
+
+      expect(find.byType(FormularioScreen), findsOneWidget);
+    });
+
+    testWidgets('41. Error 503 conserva los datos de edicion', (tester) async {
+      final servicio = ServicioDePrueba(solicitud())
+        ..errorGuardar = ApiException(
+          'Servidor no disponible',
+          statusCode: 503,
+          resultadoIncierto: true,
+        );
+
+      await abrirListado(tester, servicio);
+
+      await pulsar(tester, 'Editar');
+      await capturarSolicitudPrueba(tester);
+
+      await pulsar(tester, 'Guardar cambios');
+
+      expect(servicio.ediciones, 1);
+
+      expect(find.text('Servidor no disponible'), findsOneWidget);
+
+      expect(find.text('Solicitud actualizada correctamente.'), findsNothing);
+
+      comprobarCamposConservados(tester);
+
+      expect(servicio.fila.descripcion, 'Papel para reciclar');
+    });
+
+    testWidgets('42. Una operacion incierta bloquea campos y reenvio', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud())
+        ..errorGuardar = ApiException(
+          'No se pudo confirmar el envio',
+          esErrorDeConexion: true,
+          resultadoIncierto: true,
+        );
+
+      await abrirListado(tester, servicio);
+
+      await pulsar(tester, 'Nueva solicitud');
+      await capturarSolicitudPrueba(tester);
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 1);
+
+      final provider = Provider.of<SolicitudProvider>(
+        tester.element(find.byType(FormularioScreen)),
+        listen: false,
+      );
+
+      expect(provider.creacionIncierta, isTrue);
+
+      for (var i = 0; i < 4; i++) {
+        expect(tester.widget<TextFormField>(campo(i)).enabled, isFalse);
+      }
+
+      expect(
+        tester.widget<DropdownButtonFormField<int>>(selector).onChanged,
+        isNull,
+      );
+
+      expect(
+        tester
+            .widget<FilledButton>(
+              find.widgetWithText(FilledButton, 'Crear solicitud'),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      expect(find.text('Comprobar operación'), findsOneWidget);
+
+      comprobarCamposConservados(tester);
+
+      expect(servicio.creaciones, 1);
+    });
+
+    testWidgets('43. Reconocer una solicitud registrada sin repetir POST', (
+      tester,
+    ) async {
+      final servicio = ServicioDePrueba(solicitud())
+        ..guardarAntesDeFallar = true
+        ..errorGuardar = ApiException(
+          'No se pudo confirmar el envio',
+          esErrorDeConexion: true,
+          resultadoIncierto: true,
+        );
+
+      await abrirListado(tester, servicio);
+
+      await pulsar(tester, 'Nueva solicitud');
+      await capturarSolicitudPrueba(tester);
+
+      await pulsar(tester, 'Crear solicitud');
+
+      expect(servicio.creaciones, 1);
+
+      // El servidor registro los datos.
+      expect(servicio.fila.id, 16);
+
+      expect(servicio.fila.descripcion, 'Frascos limpios ISSUE 41');
+
+      final provider = Provider.of<SolicitudProvider>(
+        tester.element(find.byType(FormularioScreen)),
+        listen: false,
+      );
+
+      expect(provider.creacionIncierta, isTrue);
+
+      expect(find.text('Operación sin confirmar'), findsOneWidget);
+
+      expect(find.text('Solicitud registrada correctamente.'), findsNothing);
+
+      comprobarCamposConservados(tester);
+
+      // Simular recuperacion del servidor.
+      servicio.errorGuardar = null;
+
+      await pulsar(tester, 'Comprobar operación');
+
+      expect(servicio.comprobacionesServidor, 1);
+      expect(servicio.creaciones, 1);
+
+      expect(find.text('Reconocer registro'), findsOneWidget);
+
+      await pulsar(tester, 'Reconocer registro');
+
+      expect(provider.creacionIncierta, isFalse);
+
+      // No debe realizarse otra creacion.
+      expect(servicio.creaciones, 1);
+      expect(servicio.ediciones, 0);
+
+      expect(find.byType(ListadoScreen), findsOneWidget);
+
+      expect(find.byType(FormularioScreen), findsNothing);
+
+      expect(find.text('Frascos limpios ISSUE 41'), findsOneWidget);
+
+      expect(
+        find.text(
+          'Se reconoció un registro existente. '
+          'No se realizó un nuevo envío.',
+        ),
+        findsOneWidget,
+      );
+
+      expect(find.text('Solicitud registrada correctamente.'), findsNothing);
+    });
+
+    group('ISSUE #41 - Fotografias', () {
+      testWidgets('44. Fallo de fotografia conserva la solicitud creada', (
+        tester,
+      ) async {
+        final servicio = ServicioDePrueba(solicitud())
+          ..errorEvidencia = ApiException(
+            'No se pudo subir la fotografia',
+            statusCode: 400,
+          );
+
+        final imagenService = ImagenServiceDePrueba();
+
+        await abrirFormularioConFotografia(tester, servicio, imagenService);
+
+        await pulsar(tester, 'Crear solicitud');
+
+        // La solicitud se registro correctamente.
+        expect(servicio.creaciones, 1);
+        expect(servicio.fila.id, 16);
+
+        // La fotografia fallo.
+        expect(servicio.subidasEvidencia, 1);
+
+        expect(servicio.solicitudesConEvidencia, [16]);
+
+        expect(find.byType(FormularioScreen), findsOneWidget);
+
+        expect(find.text('No se pudo subir la fotografia'), findsWidgets);
+
+        expect(find.text('Reintentar subida'), findsOneWidget);
+
+        expect(find.textContaining('La solicitud ya fue creada'), findsWidgets);
+
+        // Los datos y la fotografia deben conservarse.
+        comprobarCamposConservados(tester);
+
+        expect(find.byType(Image), findsWidgets);
+
+        expect(
+          servicio.fotografiasEnviadas.single,
+          same(imagenService.fotografia),
+        );
+
+        // No mostrar confirmacion de exito completo.
+        expect(find.text('Solicitud registrada correctamente.'), findsNothing);
+
+        // Impedir modificar una solicitud ya registrada.
+        for (var i = 0; i < 4; i++) {
+          expect(tester.widget<TextFormField>(campo(i)).enabled, isFalse);
+        }
+      });
+
+      testWidgets('45. Reintentar fotografia no crea otra solicitud', (
+        tester,
+      ) async {
+        final servicio = ServicioDePrueba(solicitud())
+          ..errorEvidencia = ApiException(
+            'Fotografia rechazada',
+            statusCode: 400,
+          );
+
+        final imagenService = ImagenServiceDePrueba();
+
+        await abrirFormularioConFotografia(tester, servicio, imagenService);
+
+        await pulsar(tester, 'Crear solicitud');
+
+        expect(servicio.creaciones, 1);
+        expect(servicio.subidasEvidencia, 1);
+        expect(servicio.fila.id, 16);
+
+        expect(find.text('Reintentar subida'), findsOneWidget);
+
+        // El servidor vuelve a aceptar la fotografia.
+        servicio.errorEvidencia = null;
+
+        await pulsar(tester, 'Reintentar subida');
+
+        // No debe existir otro POST de creacion.
+        expect(servicio.creaciones, 1);
+
+        // Solo se reintenta la evidencia.
+        expect(servicio.subidasEvidencia, 2);
+
+        expect(servicio.solicitudesConEvidencia, [16, 16]);
+
+        expect(
+          servicio.fotografiasEnviadas.first,
+          same(servicio.fotografiasEnviadas.last),
+        );
+
+        expect(imagenService.selecciones, 1);
+
+        expect(find.byType(ListadoScreen), findsOneWidget);
+
+        expect(find.byType(FormularioScreen), findsNothing);
+      });
+
+      testWidgets('46. Impedir subidas simultaneas de fotografias', (
+        tester,
+      ) async {
+        final servicio = ServicioDePrueba(solicitud());
+
+        final imagenService = ImagenServiceDePrueba();
+
+        await abrirFormularioConFotografia(tester, servicio, imagenService);
+
+        final espera = Completer<void>();
+
+        servicio.esperaEvidencia = espera;
+
+        final botonCrear = find.text('Crear solicitud');
+
+        await tester.ensureVisible(botonCrear);
+        await tester.tap(botonCrear);
+
+        // No utilizar pumpAndSettle mientras
+        // la subida permanece pendiente.
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+
+        try {
+          expect(servicio.creaciones, 1);
+          expect(servicio.subidasEvidencia, 1);
+
+          expect(find.text('Subiendo fotografía...'), findsOneWidget);
+
+          final botonSubida = find.widgetWithText(
+            FilledButton,
+            'Subiendo fotografía...',
+          );
+
+          expect(tester.widget<FilledButton>(botonSubida).onPressed, isNull);
+
+          // Intentar pulsar nuevamente.
+          await tester.ensureVisible(botonSubida);
+
+          await tester.tap(botonSubida, warnIfMissed: false);
+
+          await tester.pump();
+
+          expect(servicio.creaciones, 1);
+          expect(servicio.subidasEvidencia, 1);
+        } finally {
+          espera.complete();
+          await tester.pumpAndSettle();
+        }
+
+        expect(servicio.creaciones, 1);
+        expect(servicio.subidasEvidencia, 1);
+
+        expect(servicio.solicitudesConEvidencia, [16]);
+
+        expect(find.byType(ListadoScreen), findsOneWidget);
+      });
+      testWidgets(
+        '55. Fotografia incierta requiere revision sin repetir envio',
+        (tester) async {
+          final servicio = ServicioDePrueba(solicitud())
+            ..registrarEvidenciaAntesDeFallar = true
+            ..errorEvidencia = ApiException(
+              'No se pudo confirmar la subida',
+              esErrorDeConexion: true,
+              resultadoIncierto: true,
+            );
+
+          final imagenService = ImagenServiceDePrueba();
+
+          await abrirFormularioConFotografia(tester, servicio, imagenService);
+
+          await pulsar(tester, 'Crear solicitud');
+
+          // La solicitud se registro una sola vez.
+          expect(servicio.creaciones, 1);
+          expect(servicio.fila.id, 16);
+
+          // La fotografia tambien se registro.
+          expect(servicio.subidasEvidencia, 1);
+          expect(servicio.evidenciasRegistradas, hasLength(1));
+
+          expect(servicio.evidenciasRegistradas.single.solicitudId, 16);
+
+          final provider = Provider.of<SolicitudProvider>(
+            tester.element(find.byType(FormularioScreen)),
+            listen: false,
+          );
+
+          // El dispositivo desconoce el resultado.
+          expect(provider.evidenciaIncierta(16), isTrue);
+
+          expect(find.text('Operación sin confirmar'), findsOneWidget);
+
+          expect(find.text('Comprobar operación'), findsOneWidget);
+
+          expect(
+            find.text('Solicitud registrada correctamente.'),
+            findsNothing,
+          );
+
+          // Los datos capturados permanecen.
+          comprobarCamposConservados(tester);
+
+          expect(find.byType(Image), findsWidgets);
+
+          expect(
+            servicio.fotografiasEnviadas.single,
+            same(imagenService.fotografia),
+          );
+
+          // Simular recuperacion del servidor.
+          servicio.errorEvidencia = null;
+
+          await tester.pumpAndSettle();
+
+          // No debe producirse un reenvio automatico.
+          expect(servicio.creaciones, 1);
+          expect(servicio.subidasEvidencia, 1);
+
+          await pulsar(tester, 'Comprobar operación');
+
+          // La comprobacion consulta las evidencias.
+          expect(servicio.comprobacionesEvidencias, 1);
+
+          expect(find.text('Revisar evidencias registradas'), findsOneWidget);
+
+          expect(find.text('Evidencia #1'), findsWidgets);
+
+          // Consultar no equivale a autorizar otro envio.
+          expect(provider.evidenciaIncierta(16), isTrue);
+          expect(servicio.creaciones, 1);
+          expect(servicio.subidasEvidencia, 1);
+          expect(servicio.evidenciasRegistradas, hasLength(1));
+
+          await pulsar(tester, 'Autorizar reintento');
+
+          // Todavia se requiere confirmacion explicita.
+          expect(provider.evidenciaIncierta(16), isTrue);
+          expect(servicio.subidasEvidencia, 1);
+
+          await pulsar(tester, 'Autorizar');
+
+          // Autorizar desbloquea, pero no envia.
+          expect(provider.evidenciaIncierta(16), isFalse);
+
+          expect(servicio.creaciones, 1);
+          expect(servicio.subidasEvidencia, 1);
+          expect(servicio.evidenciasRegistradas, hasLength(1));
+
+          expect(find.byType(FormularioScreen), findsOneWidget);
+
+          comprobarCamposConservados(tester);
+        },
+      );
+    });
   });
 }

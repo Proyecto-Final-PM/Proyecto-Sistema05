@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
 import 'package:provider/provider.dart';
+import '../../widgets/indicadores_animados.dart';
 import '../../widgets/animaciones_base.dart';
 
 import '../../core/app_routes.dart';
@@ -503,7 +504,7 @@ class _ListadoScreenState extends State<ListadoScreen> {
 
   Widget _construirContenido(SolicitudProvider provider, Usuario? usuario) {
     if (provider.cargandoSolicitudes && provider.solicitudes.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const IndicadorCargaAnimado(mensaje: 'Cargando solicitudes...');
     }
 
     // ISSUE #40: No confundir una consulta fallida

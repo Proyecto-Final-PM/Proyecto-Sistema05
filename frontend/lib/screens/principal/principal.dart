@@ -1,6 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
+import '../../widgets/indicadores_animados.dart';
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
@@ -164,8 +164,9 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
               ),
               const SizedBox(height: 24),
               if (provider.cargandoResumen)
-                const Center(
-                  child: CircularProgressIndicator(),
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 16),
+                  child: IndicadorCargaAnimado(compacto: true),
                 )
               else if (provider.errorResumen != null)
                 _construirError(provider)

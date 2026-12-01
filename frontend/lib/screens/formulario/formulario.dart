@@ -4,7 +4,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-
+import '../../widgets/indicadores_animados.dart';
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
 import '../../models/categoria.dart';
@@ -583,16 +583,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
     if (provider.cargandoCategorias) {
       return const Padding(
         padding: EdgeInsets.symmetric(vertical: 12),
-        child: Row(
-          children: [
-            SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            ),
-            SizedBox(width: 10),
-            Text('Cargando categorías...'),
-          ],
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: IndicadorCargaAnimado(
+            mensaje: 'Cargando categorías...',
+            compacto: true,
+          ),
         ),
       );
     }
@@ -987,11 +983,8 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                     FutureBuilder<Uint8List>(
                                       future: _imagenSeleccionada!.readAsBytes(),
                                       builder: (context, snapshot) {
-                                        if (snapshot.connectionState ==
-                                            ConnectionState.waiting) {
-                                          return const Center(
-                                            child: CircularProgressIndicator(),
-                                          );
+                                        if (snapshot.connectionState == ConnectionState.waiting) {
+                                          return const IndicadorCargaAnimado(compacto: true);
                                         }
 
                                         if (snapshot.hasError ||

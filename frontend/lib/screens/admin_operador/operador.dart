@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../widgets/animaciones_base.dart';
+import '../../widgets/indicadores_animados.dart';
 
 import 'dart:async';
 
@@ -30,7 +31,7 @@ class AdminOperadorScreen extends StatelessWidget {
         appBar: AppBar(title: const Text('Administración de Operador')),
         body: Center(
           child: auth.isInitializing
-              ? const CircularProgressIndicator()
+              ? const IndicadorCargaAnimado(mensaje: 'Verificando sesión...')
               : Padding(
                   padding: const EdgeInsets.all(24),
                   child: Text(
@@ -1153,17 +1154,11 @@ class _PanelOperadorState extends State<_PanelOperador> {
                             decoration: InputDecoration(
                               labelText: 'Categoría',
                               suffixIcon: _cargandoCategorias
-                                  ? const Padding(
-                                      padding: EdgeInsets.all(12),
-                                      child: SizedBox(
-                                        width: 16,
-                                        height: 16,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2,
-                                        ),
-                                      ),
-                                    )
-                                  : null,
+                                ? const Padding(
+                                    padding: EdgeInsets.all(10),
+                                    child: IndicadorCargaAnimado(compacto: true),
+                                  )
+                                : null,
                             ),
                             items: [
                               const DropdownMenuItem<int?>(
@@ -1219,7 +1214,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
             Expanded(
               flex: 2,
               child: _cargando
-                  ? const Center(child: CircularProgressIndicator())
+                  ? const IndicadorCargaAnimado(mensaje: 'Cargando solicitudes...')
                   : _solicitudes.isEmpty
                   ? (_errorMensaje == null
                         ? const Center(
@@ -1326,7 +1321,10 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
                     Expanded(
                       child: _cargandoHistorial
-                          ? const Center(child: CircularProgressIndicator())
+                          ? const IndicadorCargaAnimado(
+                              mensaje: 'Cargando historial...',
+                              compacto: true,
+                            )
                           : _errorHistorial != null
                           ? _estadoHistorial.sinConexion
                                 ? const SizedBox.shrink()
@@ -1339,21 +1337,14 @@ class _PanelOperadorState extends State<_PanelOperador> {
                                             _errorHistorial!,
                                             textAlign: TextAlign.center,
                                             style: TextStyle(
-                                              color: Theme.of(context)
-                                                  .colorScheme
-                                                  .error,
+                                              color: Theme.of(context).colorScheme.error,
                                             ),
                                           ),
                                           const SizedBox(height: 6),
                                           TextButton.icon(
                                             onPressed: () =>
-                                                _seleccionarSolicitud(
-                                                  _solicitudSeleccionada!,
-                                                ),
-                                            icon: const Icon(
-                                              Icons.refresh,
-                                              size: 16,
-                                            ),
+                                                _seleccionarSolicitud(_solicitudSeleccionada!),
+                                            icon: const Icon(Icons.refresh, size: 16),
                                             label: const Text('Reintentar'),
                                           ),
                                         ],
@@ -1361,14 +1352,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
                                     ),
                                   )
                           : _historialSeleccionado.isEmpty
-                          ? const Center(
-                              child: Text('Sin registros en el historial.'),
-                            )
+                          ? const Center(child: Text('Sin registros en el historial.'))
                           : ListView.builder(
-                              key: ValueKey(
-                                'historial_'
-                                '${_solicitudSeleccionada!.id}',
-                              ),
+                              key: ValueKey('historial_${_solicitudSeleccionada!.id}'),
                               itemCount: _historialSeleccionado.length,
                               itemBuilder: (context, idx) {
                                 final h = _historialSeleccionado[idx];
@@ -1377,9 +1363,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
                                   index: idx,
                                   child: ListTile(
                                     dense: true,
-                                    title: Text(
-                                      _etiquetaAccionHistorial(h.accion),
-                                    ),
+                                    title: Text(_etiquetaAccionHistorial(h.accion)),
                                     subtitle: Text(
                                       '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
                                       ' → '

@@ -7,6 +7,11 @@ import '../../../models/evidencia.dart';
 import '../../../models/enums.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/solicitud_provider.dart';
+import '../../models/evidencia.dart';
+import '../../models/enums.dart';
+import '../../providers/auth_provider.dart';
+import '../../providers/solicitud_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
 import '../../services/conectividad_service.dart';
 import '../../services/api_service.dart';
 
@@ -118,6 +123,42 @@ class _DetalleScreenState extends State<DetalleScreen> {
         return 1.0;
     }
   }
+
+
+  Future<void> _abrirMapa(double latitud, double longitud) async {
+    final uri = Uri.https(
+      'www.google.com',
+      '/maps/search/',
+      {
+        'api': '1',
+        'query': '$latitud,$longitud',
+      },
+    );
+
+    try {
+      final abierto = await launchUrl(
+        uri,
+        mode: LaunchMode.externalApplication,
+      );
+
+      if (!abierto && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('No se pudo abrir Google Maps.'),
+          ),
+        );
+      }
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Ocurrió un error al abrir el mapa.'),
+        ),
+      );
+    }
+  }
+
 
   Color _colorEstado(EstadoSolicitud estado) {
     switch (estado) {
@@ -1291,6 +1332,26 @@ class _DetalleScreenState extends State<DetalleScreen> {
                               solicitud.direccion,
                               icono: Icons.location_on_outlined,
                             ),
+
+
+                            _dato(
+                              'Coordenadas',
+                              '${solicitud.latitud}, ${solicitud.longitud}',
+                              icono: Icons.my_location,
+                            ),
+
+                            Align(
+                              alignment: Alignment.centerLeft,
+                              child: TextButton.icon(
+                                onPressed: () => _abrirMapa(
+                                  solicitud.latitud,
+                                  solicitud.longitud,
+                                ),
+                                icon: const Icon(Icons.map_outlined),
+                                label: const Text('Ver en el mapa'),
+                              ),
+                            ),
+
 
                             _dato(
                               'Fecha de creación',

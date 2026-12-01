@@ -10,20 +10,13 @@ void main() {
     });
 
     test(
-      '01. Escritorio informa que la ubicación no está disponible',
-      () async {
+      '01. Windows permite intentar obtener ubicación automáticamente',
+      () {
         debugDefaultTargetPlatformOverride = TargetPlatform.windows;
 
         final servicio = UbicacionService();
 
-        final resultado = await servicio.obtenerUbicacion();
-
-        expect(resultado.estado, EstadoUbicacion.noDisponible);
-        expect(resultado.exitoso, isFalse);
-        expect(resultado.tieneCoordenadas, isFalse);
-        expect(resultado.latitud, isNull);
-        expect(resultado.longitud, isNull);
-        expect(resultado.mensaje, contains('manualmente'));
+        expect(servicio.ubicacionDisponible, isTrue);
       },
     );
 

@@ -14,6 +14,7 @@ import '../../services/imagen_service.dart';
 import '../../widgets/boton_formulario.dart';
 import '../../widgets/campo_formulario.dart';
 import '../../widgets/contenedor_adaptable.dart';
+import '../../services/ubicacion_service.dart';
 
 class FormularioScreen extends StatefulWidget {
   final Solicitud? solicitudInicial;
@@ -46,6 +47,8 @@ class _FormularioScreenState extends State<FormularioScreen> {
   int? _categoriaSeleccionadaId;
   bool _enviando = false;
   bool _hayErrorValidacion = false;
+  final UbicacionService _ubicacionService = UbicacionService();
+  bool _obteniendoUbicacion = false;
 
   final ImagenService _imagenService = ImagenService();
 
@@ -258,13 +261,50 @@ class _FormularioScreenState extends State<FormularioScreen> {
     return null;
   }
 
-  void _llenarCoordenadasEjemplo() {
+  
+  Future<void> _usarMiUbicacion() async {
+    if (_obteniendoUbicacion || _enviando) return;
+
     setState(() {
-      _latitudCtrl.text = '21.8818';
-      _longitudCtrl.text = '-102.2916';
-      _hayErrorValidacion = false;
+      _obteniendoUbicacion = true;
     });
+
+    try {
+      final resultado = await _ubicacionService.obtenerUbicacion();
+
+      if (!mounted) return;
+
+      if (resultado.exitoso && resultado.tieneCoordenadas) {
+        setState(() {
+          _latitudCtrl.text = resultado.latitud!.toString();
+          _longitudCtrl.text = resultado.longitud!.toString();
+          _hayErrorValidacion = false;
+        });
+      }
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(resultado.mensaje),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+    } catch (_) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('No se pudo obtener la ubicación. Inténtalo nuevamente.'),
+        ),
+      );
+    } finally {
+      if (mounted) {
+        setState(() {
+          _obteniendoUbicacion = false;
+        });
+      }
+    }
   }
+
 
   void _limpiarFormulario() {
     setState(() {
@@ -554,21 +594,29 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final textTheme = Theme.of(context).textTheme;
 
     return Row(
-      mainAxisAlignment: MainAxisAlignment.spaceBetween,
       children: [
-        Row(
-          children: [
-            Icon(icono, size: 18, color: scheme.primary),
-            const SizedBox(width: 8),
-            Text(
-              titulo,
-              style: textTheme.titleSmall?.copyWith(
-                fontWeight: FontWeight.w700,
+        Expanded(
+          child: Row(
+            children: [
+              Icon(icono, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  titulo,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-        ?accionDerecha,
+        if (accionDerecha != null) ...[
+          const SizedBox(width: 8),
+          accionDerecha,
+        ],
       ],
     );
   }
@@ -876,10 +924,22 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               context: context,
                               icono: Icons.pin_drop_outlined,
                               titulo: 'Ubicación de recolección',
-                              accionDerecha: TextButton.icon(
-                                onPressed: _llenarCoordenadasEjemplo,
-                                icon: const Icon(Icons.gps_fixed, size: 16),
-                                label: const Text('AGS'),
+                              accionDerecha: OutlinedButton.icon(
+                                onPressed: (_obteniendoUbicacion || _enviando)
+                                    ? null
+                                    : _usarMiUbicacion,
+                                icon: _obteniendoUbicacion
+                                    ? const SizedBox(
+                                        width: 16,
+                                        height: 16,
+                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                      )
+                                    : const Icon(Icons.my_location, size: 18),
+                                label: Text(
+                                  _obteniendoUbicacion
+                                      ? 'Obteniendo...'
+                                      : 'Usar mi ubicación',
+                                ),
                               ),
                             ),
                             const SizedBox(height: 12),

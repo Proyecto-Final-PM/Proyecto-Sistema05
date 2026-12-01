@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/indicadores_animados.dart';
+
 import '../../core/app_routes.dart';
+import '../../core/breakpoints.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/indicadores_animados.dart';
 
 class RegistroScreen extends StatefulWidget {
   const RegistroScreen({super.key});
@@ -57,18 +59,39 @@ class _RegistroScreenState extends State<RegistroScreen> {
     }
   }
 
+  double _anchoMaximoFormulario(double anchoPantalla) {
+    if (Breakpoints.esCelular(anchoPantalla)) {
+      return double.infinity;
+    }
+    if (Breakpoints.esTableta(anchoPantalla)) {
+      return 480;
+    }
+    return 420;
+  }
+
+  void _limpiarErrorSiExiste() {
+    context.read<AuthProvider>().limpiarError();
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = context.watch<AuthProvider>();
+    final anchoPantalla = MediaQuery.sizeOf(context).width;
+    final esCelular = Breakpoints.esCelular(anchoPantalla);
 
     return Scaffold(
       appBar: AppBar(title: const Text('Crear cuenta')),
-      body: Center(
-        child: SingleChildScrollView(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 420),
-            child: Padding(
-              padding: const EdgeInsets.all(24),
+      body: SafeArea(
+        child: Center(
+          child: SingleChildScrollView(
+            padding: EdgeInsets.symmetric(
+              horizontal: esCelular ? 20 : 32,
+              vertical: 24,
+            ),
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: _anchoMaximoFormulario(anchoPantalla),
+              ),
               child: Form(
                 key: _formKey,
                 child: Column(
@@ -116,6 +139,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
 
                         return null;
                       },
+                      onChanged: (_) => _limpiarErrorSiExiste(),
                     ),
                     const SizedBox(height: 16),
 
@@ -142,6 +166,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
 
                         return null;
                       },
+                      onChanged: (_) => _limpiarErrorSiExiste(),
                     ),
                     const SizedBox(height: 16),
 
@@ -154,6 +179,9 @@ class _RegistroScreenState extends State<RegistroScreen> {
                         labelText: 'Contraseña',
                         prefixIcon: const Icon(Icons.lock_outline),
                         suffixIcon: IconButton(
+                          tooltip: _mostrarPassword
+                              ? 'Ocultar contraseña'
+                              : 'Mostrar contraseña',
                           icon: Icon(
                             _mostrarPassword
                                 ? Icons.visibility_off
@@ -178,6 +206,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
 
                         return null;
                       },
+                      onChanged: (_) => _limpiarErrorSiExiste(),
                     ),
                     const SizedBox(height: 16),
 
@@ -191,6 +220,9 @@ class _RegistroScreenState extends State<RegistroScreen> {
                         labelText: 'Confirmar contraseña',
                         prefixIcon: const Icon(Icons.lock_outline),
                         suffixIcon: IconButton(
+                          tooltip: _mostrarConfirmacion
+                              ? 'Ocultar confirmación'
+                              : 'Mostrar confirmación',
                           icon: Icon(
                             _mostrarConfirmacion
                                 ? Icons.visibility_off
@@ -215,6 +247,7 @@ class _RegistroScreenState extends State<RegistroScreen> {
 
                         return null;
                       },
+                      onChanged: (_) => _limpiarErrorSiExiste(),
                     ),
                     const SizedBox(height: 16),
 

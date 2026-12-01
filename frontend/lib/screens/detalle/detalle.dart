@@ -6,6 +6,8 @@ import '../../models/evidencia.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
+import '../../services/conectividad_service.dart';
+import '../../services/api_service.dart';
 
 class DetalleScreen extends StatefulWidget {
   const DetalleScreen({super.key});
@@ -21,6 +23,8 @@ class _DetalleScreenState extends State<DetalleScreen> {
   // ISSUE #40: Evitar mostrar información de una
   // solicitud anterior antes de iniciar la consulta.
   bool _consultaIniciada = false;
+  // ISSUE #41: Evitar comprobaciones simultáneas.
+  bool _revisandoCancelacion = false;
 
   Future<Map<String, String>>? _headersEvidencia;
 
@@ -259,10 +263,247 @@ class _DetalleScreenState extends State<DetalleScreen> {
     );
   }
 
+  // ISSUE #41: Mostrar avisos de las operaciones de escritura.
+  void _mostrarAvisoEscritura(String mensaje) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  // ISSUE #41: Verificar la conexión antes de cancelar.
+  bool _verificarConexionEscritura() {
+    final conectividad = context.read<ConectividadService?>();
+    final aviso = conectividad?.avisoEscritura;
+
+    if (aviso != null) {
+      _mostrarAvisoEscritura(aviso);
+      return false;
+    }
+
+    return true;
+  }
+
+  // ISSUE #41: Resolver cancelaciones sin confirmar
+  // mediante consultas directas al servidor.
+  Future<void> _revisarCancelacionIncierta(SolicitudProvider provider) async {
+    final id = _solicitudId;
+
+    if (!mounted ||
+        id == null ||
+        _revisandoCancelacion ||
+        provider.cancelando ||
+        provider.escribiendo ||
+        !provider.cancelacionIncierta(id)) {
+      return;
+    }
+
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
+    final auth = context.read<AuthProvider>();
+    final versionSesion = auth.versionSesion;
+
+    setState(() => _revisandoCancelacion = true);
+
+    try {
+      final solicitud = await provider.consultarCancelacionIncierta(id);
+
+      if (!mounted ||
+          _solicitudId != id ||
+          auth.versionSesion != versionSesion) {
+        return;
+      }
+
+      final usuario = auth.usuario;
+
+      if (usuario == null ||
+          usuario.rol != RolUsuario.usuario ||
+          solicitud.usuarioId != usuario.id) {
+        _mostrarAvisoEscritura(
+          'No tienes permiso para realizar esta operación.',
+        );
+
+        return;
+      }
+
+      // CASO 1: El servidor confirma la cancelación.
+      if (solicitud.cancelada) {
+        final resuelta = provider.resolverCancelacionIncierta(
+          id,
+          confirmadoPorUsuario: true,
+        );
+
+        if (!resuelta) {
+          _mostrarAvisoEscritura(
+            'No se pudo completar la comprobación. '
+            'Intenta nuevamente.',
+          );
+
+          return;
+        }
+
+        await _actualizarDetalle(provider);
+
+        if (!mounted || auth.versionSesion != versionSesion) {
+          return;
+        }
+
+        _mostrarAvisoEscritura(
+          'El servidor confirmó que la solicitud está '
+          'cancelada. No se realizó otro envío.',
+        );
+
+        return;
+      }
+
+      // CASO 2: La solicitud cambió de estado.
+      if (solicitud.estado != EstadoSolicitud.solicitada) {
+        final resuelta = provider.resolverCancelacionIncierta(
+          id,
+          confirmadoPorUsuario: true,
+        );
+
+        if (!resuelta) {
+          _mostrarAvisoEscritura('No se pudo completar la comprobación.');
+
+          return;
+        }
+
+        await _actualizarDetalle(provider);
+
+        if (!mounted || auth.versionSesion != versionSesion) {
+          return;
+        }
+
+        _mostrarAvisoEscritura(
+          'La solicitud cambió de estado y ya no '
+          'puede cancelarse.',
+        );
+
+        return;
+      }
+
+      // CASO 3: La solicitud continúa activa.
+      final autorizado = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Comprobar cancelación'),
+          content: Text(
+            'La solicitud #$id continúa activa '
+            'según la consulta al servidor.\n\n'
+            'Esto no garantiza que el envío anterior '
+            'haya terminado.\n\n'
+            '¿Deseas autorizar un nuevo intento '
+            'de cancelación?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Volver'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Autorizar reintento'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted ||
+          autorizado != true ||
+          _solicitudId != id ||
+          auth.versionSesion != versionSesion) {
+        return;
+      }
+
+      if (!_verificarConexionEscritura()) {
+        return;
+      }
+
+      final usuarioActual = auth.usuario;
+
+      if (usuarioActual == null ||
+          usuarioActual.id != solicitud.usuarioId ||
+          usuarioActual.rol != RolUsuario.usuario) {
+        return;
+      }
+
+      final resuelta = provider.resolverCancelacionIncierta(
+        id,
+        confirmadoPorUsuario: true,
+      );
+
+      if (!resuelta) {
+        _mostrarAvisoEscritura(
+          'No se pudo autorizar el reintento. '
+          'Comprueba nuevamente la conexión.',
+        );
+
+        return;
+      }
+
+      await _actualizarDetalle(provider);
+
+      if (!mounted || auth.versionSesion != versionSesion) {
+        return;
+      }
+
+      _mostrarAvisoEscritura(
+        'Se autorizó un nuevo intento. '
+        'Presiona nuevamente Cancelar solicitud '
+        'para realizar la operación.',
+      );
+
+      // No repetir automáticamente el PATCH.
+    } on ApiException catch (error) {
+      if (!mounted) return;
+
+      _mostrarAvisoEscritura(error.message);
+    } catch (_) {
+      if (!mounted) return;
+
+      _mostrarAvisoEscritura(
+        'No se pudo comprobar la cancelación '
+        'con el servidor.',
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _revisandoCancelacion = false);
+      }
+    }
+  }
+
+  // ISSUE #41: Cancelar únicamente cuando exista conexión
+  // y evitar repetir operaciones sin confirmar.
   Future<void> _confirmarCancelacion(
     BuildContext context,
     SolicitudProvider provider,
   ) async {
+    final id = _solicitudId;
+
+    if (id == null ||
+        _revisandoCancelacion ||
+        provider.cancelando ||
+        provider.escribiendo) {
+      return;
+    }
+
+    // Verificar la conexión antes de mostrar el diálogo.
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
+    // ISSUE #41: Comprobar la operación anterior
+    // antes de permitir otra cancelación.
+    if (provider.cancelacionIncierta(id)) {
+      await _revisarCancelacionIncierta(provider);
+      return;
+    }
+
+    // Mostrar el diálogo de confirmación.
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -275,7 +516,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Volver'),
           ),
-
           ElevatedButton(
             onPressed: () => Navigator.pop(dialogContext, true),
             style: ElevatedButton.styleFrom(
@@ -290,36 +530,132 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
     if (confirmar != true || !mounted) return;
 
+    // La conexión pudo perderse mientras el diálogo
+    // permanecía abierto.
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
     final solicitud = provider.solicitudSeleccionada;
     final usuario = this.context.read<AuthProvider>().usuario;
 
-    // Comprobar nuevamente que la solicitud y la
-    // cuenta siguen siendo válidas.
+    // Comprobar nuevamente las reglas de autorización.
     if (solicitud == null ||
-        solicitud.id != _solicitudId ||
+        solicitud.id != id ||
+        _solicitudId != id ||
         usuario == null ||
         usuario.rol != RolUsuario.usuario ||
         solicitud.usuarioId != usuario.id ||
         solicitud.estado != EstadoSolicitud.solicitada ||
         solicitud.cancelada ||
-        provider.cancelando) {
+        provider.cancelando ||
+        provider.escribiendo) {
       return;
     }
 
-    final scaffoldMessenger = ScaffoldMessenger.of(this.context);
+    // Evitar operar sobre información almacenada
+    // que podría estar desactualizada.
+    if (provider.detalleDesdeCache ||
+        provider.cargandoDetalle ||
+        provider.errorDetalle != null) {
+      _mostrarAvisoEscritura(
+        'Actualiza la información de la solicitud '
+        'antes de cancelarla.',
+      );
 
-    final resultado = await provider.cancelarSolicitud(_solicitudId!);
+      return;
+    }
+
+    final resultado = await provider.cancelarSolicitud(id);
 
     if (!mounted) return;
 
-    scaffoldMessenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          resultado
-              ? 'Solicitud cancelada correctamente.'
-              : provider.errorCancelacion ??
-                    'No se pudo cancelar la solicitud.',
-        ),
+    if (resultado) {
+      _mostrarAvisoEscritura('Solicitud cancelada correctamente.');
+
+      return;
+    }
+
+    final error = provider.errorEscritura;
+
+    _mostrarAvisoEscritura(
+      error?.message ??
+          provider.errorCancelacion ??
+          'No se pudo cancelar la solicitud.',
+    );
+  }
+
+  // ISSUE #41: Aviso visible de cancelación sin confirmar.
+  Widget _construirAvisoCancelacionIncierta(SolicitudProvider provider) {
+    final id = _solicitudId;
+
+    if (id == null || !provider.cancelacionIncierta(id)) {
+      return const SizedBox.shrink();
+    }
+
+    final conectividad = context.watch<ConectividadService?>();
+
+    final colores = Theme.of(context).colorScheme;
+
+    return Container(
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: colores.errorContainer,
+        borderRadius: BorderRadius.circular(12),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.warning_amber_rounded,
+                color: colores.onErrorContainer,
+              ),
+
+              const SizedBox(width: 10),
+
+              Expanded(
+                child: Text(
+                  'Cancelación sin confirmar',
+                  style: TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: colores.onErrorContainer,
+                  ),
+                ),
+              ),
+            ],
+          ),
+
+          const SizedBox(height: 8),
+
+          Text(
+            'No se pudo confirmar la cancelación anterior. '
+            'Comprueba la información del servidor '
+            'antes de volver a intentarlo.',
+            style: TextStyle(color: colores.onErrorContainer),
+          ),
+
+          const SizedBox(height: 10),
+
+          OutlinedButton.icon(
+            onPressed:
+                _revisandoCancelacion ||
+                    provider.cancelando ||
+                    provider.escribiendo ||
+                    conectividad?.avisoEscritura != null
+                ? null
+                : () => _revisarCancelacionIncierta(provider),
+            icon: const Icon(Icons.fact_check_outlined),
+            label: Text(
+              _revisandoCancelacion
+                  ? 'Comprobando...'
+                  : 'Comprobar cancelación',
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -784,6 +1120,11 @@ class _DetalleScreenState extends State<DetalleScreen> {
                   physics: const AlwaysScrollableScrollPhysics(),
                   padding: const EdgeInsets.all(20),
                   children: [
+                    // ISSUE #41: Mostrar operaciones sin confirmar.
+                    if (usuario.rol == RolUsuario.usuario &&
+                        solicitud.usuarioId == usuario.id)
+                      _construirAvisoCancelacionIncierta(provider),
+
                     // ISSUE #40: Aviso del detalle.
                     _construirAvisoSinConexion(
                       recurso: 'Detalle de solicitud',
@@ -937,11 +1278,15 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
                     const SizedBox(height: 20),
 
-                    if (puedeCancelar)
+                    if (puedeCancelar &&
+                        !provider.cancelacionIncierta(solicitud.id))
                       SizedBox(
                         height: 48,
                         child: ElevatedButton.icon(
-                          onPressed: provider.cancelando
+                          onPressed:
+                              provider.cancelando ||
+                                  provider.escribiendo ||
+                                  _revisandoCancelacion
                               ? null
                               : () => _confirmarCancelacion(context, provider),
                           icon: provider.cancelando

@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:flutter/foundation.dart';
 
+import 'api_service.dart';
+
 // ISSUE #40: Servicio centralizado para detectar
 // cambios de conectividad del dispositivo.
 class ConectividadService extends ChangeNotifier {
@@ -43,6 +45,34 @@ class ConectividadService extends ChangeNotifier {
   bool get requiereRecuperacion => _requiereRecuperacion;
 
   bool get recuperandoConexion => _recuperandoConexion;
+
+  // ISSUE #41: Identificar la ausencia confirmada de red.
+  bool get sinRedConfirmada => _estadoConocido && !_hayRed;
+
+  // ISSUE #41: Identificar si las operaciones de escritura
+  // deben esperar a que se recupere la conexión.
+  bool get escriturasRestringidas =>
+      sinRedConfirmada || _requiereRecuperacion || _recuperandoConexion;
+
+  // ISSUE #41: Mensaje correspondiente al estado de conexión.
+  String? get avisoEscritura {
+    if (sinRedConfirmada) {
+      return 'No tienes conexión de red. '
+          'Necesitas conexión para realizar esta operación.';
+    }
+
+    if (_recuperandoConexion) {
+      return 'Se está comprobando la conexión con el servidor. '
+          'Espera un momento antes de continuar.';
+    }
+
+    if (_requiereRecuperacion) {
+      return 'No se ha recuperado la conexión con el servidor. '
+          'Intenta nuevamente cuando esté disponible.';
+    }
+
+    return null;
+  }
 
   // ISSUE #40: Verificar que una recuperación
   // pertenezca a la generación actual.
@@ -137,6 +167,28 @@ class ConectividadService extends ChangeNotifier {
       _iniciarTemporizador();
 
       unawaited(reintentarConexion());
+    }
+  }
+
+  // ISSUE #41: Comprobar la conectividad antes de iniciar
+  // una operación de escritura.
+  void verificarConexionParaEscritura() {
+    final aviso = avisoEscritura;
+
+    if (aviso != null) {
+      throw ApiException(
+        aviso,
+        esErrorDeConexion: true,
+        resultadoIncierto: false,
+      );
+    }
+  }
+
+  // ISSUE #41: Registrar errores de conectividad
+  // producidos durante una operación de escritura.
+  void registrarErrorEscritura(ApiException error) {
+    if (error.esErrorDeConexion) {
+      marcarSinConexion();
     }
   }
 

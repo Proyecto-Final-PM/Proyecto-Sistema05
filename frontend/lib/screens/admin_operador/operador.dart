@@ -142,6 +142,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
   int _ultimaRecuperacionConfirmada = 0;
 
   final _confirmacionesSinConexion = <int>{};
+  // ISSUE #41: Conservar las cantidades capturadas
+  // cuando una operación de finalización no se completa.
+  final _cantidadesPendientes = <int, double>{};
 
   bool get _modoSinConexion =>
       _estadoListado.sinConexion ||
@@ -199,6 +202,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
     _conectividadService = null;
 
     _confirmacionesSinConexion.clear();
+    _cantidadesPendientes.clear();
 
     _busquedaCtrl.removeListener(_onBusquedaChanged);
     _busquedaCtrl.dispose();
@@ -273,6 +277,18 @@ class _PanelOperadorState extends State<_PanelOperador> {
                 : 'No se pudo conectar con el servidor.',
             style: TextStyle(color: colores.onTertiaryContainer),
           ),
+          // ISSUE #41: Informar sobre las restricciones sin conexión.
+          if (recurso == 'Solicitudes') ...[
+            const SizedBox(height: 6),
+            Text(
+              'No puedes cambiar el estado de las solicitudes '
+              'hasta recuperar la conexión con el servidor.',
+              style: TextStyle(
+                color: colores.onTertiaryContainer,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
           if (estado.fechaActualizacion != null)
             Text(
               'Última actualización: '
@@ -811,6 +827,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
       builder: (_) => _DialogoCantidadRecolectada(
         solicitudId: solicitud.id,
         validador: _validarCantidad,
+        cantidadInicial: _cantidadesPendientes[solicitud.id],
       ),
     );
   }
@@ -847,6 +864,13 @@ class _PanelOperadorState extends State<_PanelOperador> {
         _pendientesDeConfirmar.remove(solicitudId);
 
         _confirmacionesSinConexion.remove(solicitudId);
+
+        // ISSUE #41: Eliminar la cantidad pendiente solamente
+        // cuando la solicitud ya no pueda finalizarse.
+        if (actualizada.estado == EstadoSolicitud.finalizada ||
+            actualizada.cancelada) {
+          _cantidadesPendientes.remove(solicitudId);
+        }
       });
 
       await _actualizarTrasCambio(solicitudId);
@@ -889,19 +913,41 @@ class _PanelOperadorState extends State<_PanelOperador> {
     }
   }
 
+  // ISSUE #41: Verificar la conexión antes de realizar escrituras.
+  bool _verificarConexionEscritura() {
+    final aviso = _conectividadService?.avisoEscritura;
+
+    if (aviso != null) {
+      _mostrarSnack(aviso);
+      return false;
+    }
+
+    return true;
+  }
+
+  // ISSUE #41: Proteger los cambios de estado y conservar
+  // la cantidad recolectada cuando falle el envío.
   Future<void> _avanzarEstado(Solicitud solicitud) async {
     final siguiente = _siguienteEstado(solicitud);
 
     if (siguiente == null ||
         _procesandoAccion ||
         _recuperandoConexion ||
-        _pendientesDeConfirmar.contains(solicitud.id)) {
+        _pendientesDeConfirmar.contains(solicitud.id) ||
+        _consultandoEstado.contains(solicitud.id)) {
       return;
     }
 
-    // ISSUE #40: No iniciar cambios a partir
-    // de un listado almacenado o no actualizado.
-    if (_estadoListado.sinConexion || _errorMensaje != null || _cargando) {
+    // Verificar la conexión antes de iniciar la operación.
+    if (!_verificarConexionEscritura()) {
+      return;
+    }
+
+    // No permitir cambios sobre información desactualizada.
+    if (_estadoListado.sinConexion ||
+        _estadoListado.desdeCache ||
+        _errorMensaje != null ||
+        _cargando) {
       _mostrarSnack(
         'Se requiere actualizar la información '
         'antes de cambiar el estado.',
@@ -919,10 +965,43 @@ class _PanelOperadorState extends State<_PanelOperador> {
         cantidadKg = await _mostrarDialogoFinalizar(solicitud);
 
         if (cantidadKg == null || !mounted) return;
+
+        // Conservar la cantidad antes de intentar enviarla.
+        _cantidadesPendientes[solicitud.id] = cantidadKg;
       }
 
-      if (_estadoListado.sinConexion || _errorMensaje != null || _cargando) {
+      // La conexión pudo perderse durante el diálogo.
+      if (!_verificarConexionEscritura()) {
+        return;
+      }
+
+      if (_estadoListado.sinConexion ||
+          _estadoListado.desdeCache ||
+          _errorMensaje != null ||
+          _cargando) {
         _mostrarSnack('Actualiza la información antes de continuar.');
+
+        return;
+      }
+
+      // Comprobar que la solicitud siga disponible.
+      Solicitud? solicitudActual;
+
+      for (final item in _solicitudes) {
+        if (item.id == solicitud.id) {
+          solicitudActual = item;
+          break;
+        }
+      }
+
+      if (solicitudActual == null ||
+          solicitudActual.cancelada ||
+          _siguienteEstado(solicitudActual) != siguiente) {
+        _mostrarSnack(
+          'El estado de la solicitud cambió. '
+          'Actualiza la información antes de continuar.',
+        );
+
         return;
       }
 
@@ -940,7 +1019,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
         final codigo = error.statusCode;
 
         if (codigo == 409) {
-          setState(() => _pendientesDeConfirmar.add(solicitud.id));
+          setState(() {
+            _pendientesDeConfirmar.add(solicitud.id);
+          });
 
           _mostrarSnack(
             'Error 409: ${error.message}. '
@@ -948,21 +1029,31 @@ class _PanelOperadorState extends State<_PanelOperador> {
           );
 
           await _confirmarEstado(solicitud.id);
-        } else if (error.esErrorDeConexion) {
-          // Una interrupción durante el PATCH no permite
-          // determinar si el servidor aplicó el cambio.
+        } else if (error.esErrorDeConexion || error.resultadoIncierto) {
+          // No repetir un cambio cuyo resultado
+          // todavía no ha sido confirmado.
           setState(() {
             _pendientesDeConfirmar.add(solicitud.id);
 
-            // ISSUE #40: Confirmar automáticamente cuando
-            // se recupere la conexión.
-            _confirmacionesSinConexion.add(solicitud.id);
+            if (error.esErrorDeConexion) {
+              _confirmacionesSinConexion.add(solicitud.id);
+            }
           });
 
-          _mostrarSnack(
-            'No se pudo confirmar el cambio. '
-            'Consulta el estado antes de volver a intentarlo.',
-          );
+          _conectividadService?.registrarErrorEscritura(error);
+
+          if (error.esErrorDeConexion) {
+            _mostrarSnack(
+              'No se pudo confirmar el cambio. '
+              'Consulta el estado antes de volver a intentarlo.',
+            );
+          } else {
+            _mostrarSnack(
+              '${codigo == null ? '' : 'Error $codigo: '}'
+              '${error.message} '
+              'Consulta el estado antes de volver a intentarlo.',
+            );
+          }
         } else {
           _mostrarSnack(
             codigo == null ? error.message : 'Error $codigo: ${error.message}',
@@ -972,7 +1063,14 @@ class _PanelOperadorState extends State<_PanelOperador> {
         return;
       } catch (error) {
         if (mounted) {
-          _mostrarSnack('No se pudo cambiar el estado: $error');
+          setState(() {
+            _pendientesDeConfirmar.add(solicitud.id);
+          });
+
+          _mostrarSnack(
+            'No se pudo confirmar el cambio de estado. '
+            'Consulta el estado antes de volver a intentarlo.',
+          );
         }
 
         return;
@@ -992,6 +1090,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
       setState(() {
         _aplicarSolicitudConfirmada(Solicitud.fromJson(datos));
+
+        // El servidor confirmó la operación.
+        _cantidadesPendientes.remove(cambio.id);
       });
 
       _mostrarSnack('Solicitud #${cambio.id}: ${cambio.mensaje}.');
@@ -1389,9 +1490,13 @@ class _DialogoCantidadRecolectada extends StatefulWidget {
   final int solicitudId;
   final String? Function(String?) validador;
 
+  // ISSUE #41: Recuperar la cantidad capturada anteriormente.
+  final double? cantidadInicial;
+
   const _DialogoCantidadRecolectada({
     required this.solicitudId,
     required this.validador,
+    this.cantidadInicial,
   });
 
   @override
@@ -1401,11 +1506,20 @@ class _DialogoCantidadRecolectada extends StatefulWidget {
 
 class _DialogoCantidadRecolectadaState
     extends State<_DialogoCantidadRecolectada> {
-  final TextEditingController _ctrl = TextEditingController();
+  late final TextEditingController _ctrl;
 
   final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
 
   bool _enviando = false;
+
+  @override
+  void initState() {
+    super.initState();
+
+    _ctrl = TextEditingController(
+      text: widget.cantidadInicial?.toString() ?? '',
+    );
+  }
 
   @override
   void dispose() {

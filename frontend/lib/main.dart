@@ -145,6 +145,10 @@ class _CoordinadorConexionState extends State<CoordinadorConexion> {
 
     _conectividadService = context.read<ConectividadService>();
 
+    // ISSUE #41: Centralizar las restricciones de escritura
+    // en el provider de solicitudes.
+    _solicitudProvider.vincularConectividad(_conectividadService);
+
     _inicializado = true;
 
     _authProvider.addListener(_programarRevision);
@@ -226,9 +230,14 @@ class _CoordinadorConexionState extends State<CoordinadorConexion> {
       return;
     }
 
-    // Activar la recuperación si existen
-    // consultas afectadas por errores de red.
-    if (_authProvider.sesionSinConexion || _solicitudProvider.modoSinConexion) {
+    // ISSUE #40 y #41: Detectar errores de conexión
+    // durante consultas y operaciones de escritura.
+    final errorEscritura = _solicitudProvider.errorEscritura;
+
+    if (_authProvider.sesionSinConexion ||
+        _solicitudProvider.modoSinConexion ||
+        (errorEscritura?.esErrorDeConexion == true &&
+            _solicitudProvider.escribiendo)) {
       _conectividadService.marcarSinConexion();
     }
   }
@@ -275,11 +284,12 @@ class _CoordinadorConexionState extends State<CoordinadorConexion> {
         return false;
       }
 
-      // Evitar recuperaciones simultáneas
-      // mientras existan consultas pendientes.
+      // ISSUE #40 y #41: Evitar recuperaciones simultáneas
+      // mientras existan consultas u operaciones de escritura.
       if (_solicitudProvider.consultasPendientes ||
           _solicitudProvider.recuperandoConexion ||
-          _solicitudProvider.cancelando) {
+          _solicitudProvider.cancelando ||
+          _solicitudProvider.escribiendo) {
         return false;
       }
 

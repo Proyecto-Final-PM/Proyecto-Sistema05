@@ -189,7 +189,12 @@ class OperadorService {
         !datos.containsKey('cantidad_recolectada') ||
         (cantidad != null && cantidad is! num) ||
         respuesta['mensaje'] is! String) {
-      throw ApiException('El servidor respondió al cambio sin datos válidos.');
+      // ISSUE #41: El servidor pudo realizar el cambio
+      // aunque la respuesta recibida no sea válida.
+      throw ApiException(
+        'El servidor respondió al cambio sin datos válidos.',
+        resultadoIncierto: true,
+      );
     }
 
     return (

@@ -1,15 +1,36 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/indicadores_animados.dart';
+
 import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
-import '../../providers/theme_provider.dart';
 import '../../providers/shake_provider.dart';
+import '../../providers/theme_provider.dart';
 import '../../widgets/contenedor_adaptable.dart';
+import '../../widgets/indicadores_animados.dart';
 
 class PerfilScreen extends StatelessWidget {
   const PerfilScreen({super.key});
+
+  double _anchoMaximoPerfil(double anchoPantalla) {
+    if (Breakpoints.esCelular(anchoPantalla)) {
+      return double.infinity;
+    }
+    if (Breakpoints.esTableta(anchoPantalla)) {
+      return 620;
+    }
+    return 720;
+  }
+
+  EdgeInsets _paddingContenido(double anchoPantalla, bool esApaisado) {
+    final horizontal = Breakpoints.esCelular(anchoPantalla)
+        ? 16.0
+        : Breakpoints.esTableta(anchoPantalla)
+            ? 24.0
+            : 32.0;
+    final vertical = esApaisado ? 12.0 : 20.0;
+    return EdgeInsets.symmetric(horizontal: horizontal, vertical: vertical);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +43,11 @@ class PerfilScreen extends StatelessWidget {
         body: IndicadorCargaAnimado(mensaje: 'Cargando perfil...'),
       );
     }
+
+    final size = MediaQuery.sizeOf(context);
+    final anchoPantalla = size.width;
+    final esApaisado = size.width > size.height;
+    final esCelular = Breakpoints.esCelular(anchoPantalla);
 
     return ContenedorAdaptable(
       mostrarNavegacionPrincipal: true,
@@ -37,28 +63,32 @@ class PerfilScreen extends StatelessWidget {
       ),
       child: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 650),
+          constraints: BoxConstraints(
+            maxWidth: _anchoMaximoPerfil(anchoPantalla),
+          ),
           child: ListView(
-            padding: const EdgeInsets.all(20),
+            padding: _paddingContenido(anchoPantalla, esApaisado),
             children: [
-              const SizedBox(height: 20),
+              SizedBox(height: esApaisado ? 8 : 16),
 
               CircleAvatar(
-                radius: 45,
+                radius: esCelular ? 42 : 48,
                 backgroundColor:
                     Theme.of(context).colorScheme.primaryContainer,
                 child: Icon(
                   Icons.person,
-                  size: 50,
+                  size: esCelular ? 46 : 52,
                   color: Theme.of(context).colorScheme.primary,
                 ),
               ),
 
-              const SizedBox(height: 16),
+              const SizedBox(height: 14),
 
               Text(
                 usuario.nombre,
                 textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.headlineSmall,
               ),
 
@@ -71,33 +101,48 @@ class PerfilScreen extends StatelessWidget {
                         ? Icons.admin_panel_settings
                         : Icons.person_outline,
                   ),
-                  label: Text(usuario.rol.etiquetaVisible),
+                  label: Text(
+                    usuario.rol.etiquetaVisible,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                 ),
               ),
 
-              const SizedBox(height: 24),
+              SizedBox(height: esApaisado ? 16 : 24),
 
               Card(
                 child: Padding(
-                  padding: const EdgeInsets.all(16),
+                  padding: EdgeInsets.all(esCelular ? 12 : 16),
                   child: Column(
                     children: [
                       ListTile(
                         leading: const Icon(Icons.badge_outlined),
                         title: const Text('Nombre'),
-                        subtitle: Text(usuario.nombre),
+                        subtitle: Text(
+                          usuario.nombre,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       const Divider(),
                       ListTile(
                         leading: const Icon(Icons.email_outlined),
                         title: const Text('Correo electrónico'),
-                        subtitle: Text(usuario.correo),
+                        subtitle: Text(
+                          usuario.correo,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                       const Divider(),
                       ListTile(
                         leading: const Icon(Icons.person_outline),
                         title: const Text('Tipo de usuario'),
-                        subtitle: Text(usuario.rol.etiquetaVisible),
+                        subtitle: Text(
+                          usuario.rol.etiquetaVisible,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                        ),
                       ),
                     ],
                   ),
@@ -125,7 +170,9 @@ class PerfilScreen extends StatelessWidget {
                   },
                 ),
               ),
+
               const SizedBox(height: 12),
+
               Card(
                 child: SwitchListTile(
                   secondary: const Icon(Icons.vibration),
@@ -142,7 +189,7 @@ class PerfilScreen extends StatelessWidget {
                 ),
               ),
 
-              const SizedBox(height: 20),
+              SizedBox(height: esApaisado ? 12 : 20),
             ],
           ),
         ),

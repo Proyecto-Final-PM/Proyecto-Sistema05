@@ -140,9 +140,12 @@ class ContenedorAdaptable extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final anchoPantalla = MediaQuery.sizeOf(context).width;
+    final size = MediaQuery.sizeOf(context);
+    final anchoPantalla = size.width;
+    final altoPantalla = size.height;
     final esCelular = Breakpoints.esCelular(anchoPantalla);
     final esEscritorio = Breakpoints.esEscritorio(anchoPantalla);
+    final altoReducido = altoPantalla < 520;
 
     final rolUsuario = mostrarNavegacionPrincipal
         ? context.watch<AuthProvider>().usuario?.rol
@@ -215,7 +218,9 @@ class ContenedorAdaptable extends StatelessWidget {
               extended: esEscritorio,
               labelType: esEscritorio
                   ? NavigationRailLabelType.none
-                  : NavigationRailLabelType.all,
+                  : (altoReducido
+                      ? NavigationRailLabelType.selected
+                      : NavigationRailLabelType.all),
               destinations: listaDestinos
                   .map(
                     (d) => NavigationRailDestination(

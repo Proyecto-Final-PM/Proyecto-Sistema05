@@ -13,6 +13,8 @@ import '../formulario/formulario.dart';
 import '../../providers/shake_provider.dart';
 import '../../services/shake_detector.dart';
 import '../../widgets/contenedor_adaptable.dart';
+import '../../services/conectividad_service.dart';
+import '../../services/api_service.dart';
 
 class ListadoScreen extends StatefulWidget {
   const ListadoScreen({super.key});
@@ -675,13 +677,239 @@ class _ListadoScreenState extends State<ListadoScreen> {
         solicitud.usuarioId == usuario.id &&
         solicitud.estado == EstadoSolicitud.solicitada &&
         !solicitud.cancelada &&
-        !provider.cancelando;
+        !provider.cancelando &&
+        !provider.escribiendo;
   }
 
+  // ISSUE #41: Mostrar avisos de escritura desde el listado.
+  void _mostrarAvisoEscritura(String mensaje) {
+    if (!mounted) return;
+
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  // ISSUE #41: Comprobar la conexión antes de cancelar.
+  bool _verificarConexionEscritura() {
+    final conectividad = context.read<ConectividadService?>();
+
+    final aviso = conectividad?.avisoEscritura;
+
+    if (aviso != null) {
+      _mostrarAvisoEscritura(aviso);
+      return false;
+    }
+
+    return true;
+  }
+
+  // ISSUE #41: Comprobar una cancelación incierta
+// sin repetir automáticamente la operación.
+Future<bool> _revisarCancelacionIncierta(
+  int solicitudId,
+  SolicitudProvider provider,
+) async {
+  if (!mounted || provider.escribiendo) {
+    return false;
+  }
+
+  if (!_verificarConexionEscritura()) {
+    return false;
+  }
+
+  try {
+    final solicitud =
+        await provider.consultarCancelacionIncierta(
+      solicitudId,
+    );
+
+    if (!mounted) return false;
+
+    final usuario = context.read<AuthProvider>().usuario;
+
+    if (usuario == null ||
+        usuario.rol != RolUsuario.usuario ||
+        solicitud.usuarioId != usuario.id) {
+      _mostrarAvisoEscritura(
+        'No tienes permiso para realizar esta operación.',
+      );
+
+      return false;
+    }
+
+    // CASO 1: La cancelación ya está registrada.
+    if (solicitud.cancelada) {
+      final resuelta = provider.resolverCancelacionIncierta(
+        solicitudId,
+        confirmadoPorUsuario: true,
+      );
+
+      if (!resuelta) {
+        _mostrarAvisoEscritura(
+          'No se pudo completar la comprobación. '
+          'Intenta nuevamente.',
+        );
+
+        return false;
+      }
+
+      await provider.reintentarListado();
+
+      if (!mounted) return false;
+
+      _mostrarAvisoEscritura(
+        'El servidor confirmó que la solicitud está '
+        'cancelada. No se realizó otro envío.',
+      );
+
+      return true;
+    }
+
+    // CASO 2: La solicitud cambió de estado.
+    if (solicitud.estado != EstadoSolicitud.solicitada) {
+      provider.resolverCancelacionIncierta(
+        solicitudId,
+        confirmadoPorUsuario: true,
+      );
+
+      await provider.reintentarListado();
+
+      if (!mounted) return false;
+
+      _mostrarAvisoEscritura(
+        'La solicitud cambió de estado y ya no '
+        'puede cancelarse.',
+      );
+
+      return false;
+    }
+
+    // CASO 3: La solicitud continúa activa.
+    final autorizado = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('Comprobar cancelación'),
+        content: Text(
+          'La solicitud #$solicitudId continúa activa '
+          'según la consulta al servidor.\n\n'
+          'Esto no garantiza que el envío anterior '
+          'haya terminado.\n\n'
+          '¿Deseas autorizar un nuevo intento de '
+          'cancelación?',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, false),
+            child: const Text('Volver'),
+          ),
+          FilledButton(
+            onPressed: () =>
+                Navigator.pop(dialogContext, true),
+            child: const Text('Autorizar reintento'),
+          ),
+        ],
+      ),
+    );
+
+    if (!mounted || autorizado != true) {
+      return false;
+    }
+
+    if (!_verificarConexionEscritura()) {
+      return false;
+    }
+
+    final usuarioActual =
+        context.read<AuthProvider>().usuario;
+
+    if (usuarioActual == null ||
+        usuarioActual.id != solicitud.usuarioId ||
+        usuarioActual.rol != RolUsuario.usuario) {
+      return false;
+    }
+
+    final resuelta = provider.resolverCancelacionIncierta(
+      solicitudId,
+      confirmadoPorUsuario: true,
+    );
+
+    if (!resuelta) {
+      _mostrarAvisoEscritura(
+        'No se pudo autorizar el reintento. '
+        'Comprueba nuevamente la conexión.',
+      );
+
+      return false;
+    }
+
+    await provider.reintentarListado();
+
+    if (!mounted) return false;
+
+    _mostrarAvisoEscritura(
+      'Se autorizó un nuevo intento. '
+      'Selecciona nuevamente Cancelar solicitud '
+      'para realizar la operación.',
+    );
+
+    // No ejecutar otro PATCH automáticamente.
+    return false;
+  } on ApiException catch (error) {
+    if (!mounted) return false;
+
+    _mostrarAvisoEscritura(error.message);
+
+    return false;
+  } catch (_) {
+    if (!mounted) return false;
+
+    _mostrarAvisoEscritura(
+      'No se pudo comprobar la cancelación '
+      'con el servidor.',
+    );
+
+    return false;
+  }
+}
+
+  // ISSUE #41: Proteger la cancelación desde las tarjetas.
   Future<bool> _confirmarCancelacionTarjeta(
     Solicitud solicitud,
     SolicitudProvider provider,
   ) async {
+    if (!mounted) return false;
+
+    final usuario = context.read<AuthProvider>().usuario;
+
+    if (!_puedeCancelarSolicitud(solicitud, usuario, provider)) {
+      return false;
+    }
+
+    // Verificar la conexión antes de mostrar el diálogo.
+    if (!_verificarConexionEscritura()) {
+      return false;
+    }
+
+    // ISSUE #41: Resolver una cancelación anterior
+    // antes de permitir un nuevo envío.
+    if (provider.cancelacionIncierta(solicitud.id)) {
+      return await _revisarCancelacionIncierta(
+        solicitud.id,
+        provider,
+      );
+    }
+
+    // Evitar cancelar utilizando información desactualizada.
+    if (provider.listadoDesdeCache) {
+      _mostrarAvisoEscritura(
+        'Actualiza el listado antes de cancelar la solicitud.',
+      );
+
+      return false;
+    }
+
     final confirmar = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
@@ -708,26 +936,56 @@ class _ListadoScreenState extends State<ListadoScreen> {
 
     if (confirmar != true || !mounted) return false;
 
-    final usuarioActual = context.read<AuthProvider>().usuario;
-
-    if (!_puedeCancelarSolicitud(solicitud, usuarioActual, provider)) {
+    // La conexión pudo perderse durante la confirmación.
+    if (!_verificarConexionEscritura()) {
       return false;
     }
 
-    final messenger = ScaffoldMessenger.of(context);
-    final resultado = await provider.cancelarSolicitud(solicitud.id);
+    final usuarioActual = context.read<AuthProvider>().usuario;
+
+    // Buscar la versión actual de la solicitud en el provider.
+    Solicitud? solicitudActual;
+
+    for (final item in provider.solicitudes) {
+      if (item.id == solicitud.id) {
+        solicitudActual = item;
+        break;
+      }
+    }
+
+    // Comprobar nuevamente las condiciones de cancelación.
+    if (solicitudActual == null ||
+        !_puedeCancelarSolicitud(solicitudActual, usuarioActual, provider)) {
+      _mostrarAvisoEscritura(
+        'La solicitud ya no se encuentra disponible '
+        'para cancelación.',
+      );
+
+      return false;
+    }
+
+    if (provider.listadoDesdeCache ||
+        provider.cargandoSolicitudes ||
+        provider.errorSolicitudes != null) {
+      _mostrarAvisoEscritura(
+        'Actualiza el listado antes de cancelar la solicitud.',
+      );
+
+      return false;
+    }
+
+    // Ejecutar la operación una sola vez.
+    final resultado = await provider.cancelarSolicitud(solicitudActual.id);
 
     if (!mounted) return false;
 
-    messenger.showSnackBar(
-      SnackBar(
-        content: Text(
-          resultado
-              ? 'Solicitud cancelada correctamente.'
-              : provider.errorCancelacion ??
-                    'No se pudo cancelar la solicitud.',
-        ),
-      ),
+    // Mostrar éxito únicamente cuando la operación fue confirmada.
+    _mostrarAvisoEscritura(
+      resultado
+          ? 'Solicitud cancelada correctamente.'
+          : provider.errorEscritura?.message ??
+                provider.errorCancelacion ??
+                'No se pudo cancelar la solicitud.',
     );
 
     return resultado;
@@ -805,6 +1063,12 @@ class _ListadoScreenState extends State<ListadoScreen> {
     final puedeEditar = puedeEditarSolicitud(solicitud, usuario);
     final puedeCancelar = _puedeCancelarSolicitud(solicitud, usuario, provider);
 
+    final cancelacionIncierta =
+    provider.cancelacionIncierta(solicitud.id);
+
+    final conectividad =
+    context.watch<ConectividadService?>();
+
     final esWebOEscritorio =
         kIsWeb ||
         Theme.of(context).platform == TargetPlatform.windows ||
@@ -825,7 +1089,14 @@ class _ListadoScreenState extends State<ListadoScreen> {
           ? DismissDirection.endToStart
           : DismissDirection.none,
       confirmDismiss: (_) async {
-        return await _confirmarCancelacionTarjeta(solicitud, provider);
+        await _confirmarCancelacionTarjeta(
+          solicitud,
+          provider,
+        );
+
+        // El provider se encarga de actualizar el listado.
+        // No eliminar la tarjeta mediante el gesto.
+        return false;
       },
       background: Container(
         alignment: Alignment.centerRight,
@@ -881,6 +1152,58 @@ class _ListadoScreenState extends State<ListadoScreen> {
                     _construirEstado(solicitud),
                   ],
                 ),
+
+                // ISSUE #41: Mostrar cancelaciones sin confirmar.
+                if (cancelacionIncierta) ...[
+                  const SizedBox(height: 10),
+
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: Theme.of(context).colorScheme.errorContainer,
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Cancelación sin confirmar',
+                          style: TextStyle(
+                            fontWeight: FontWeight.bold,
+                            color: Theme.of(context)
+                                .colorScheme
+                                .onErrorContainer,
+                          ),
+                        ),
+
+                        const SizedBox(height: 6),
+
+                        const Text(
+                          'Comprueba el estado de la solicitud '
+                          'antes de intentar cancelarla nuevamente.',
+                        ),
+
+                        const SizedBox(height: 8),
+
+                        TextButton.icon(
+                          onPressed: provider.escribiendo ||
+                                  provider.cancelando ||
+                                  conectividad?.avisoEscritura != null
+                              ? null
+                              : () async {
+                                  await _revisarCancelacionIncierta(
+                                    solicitud.id,
+                                    provider,
+                                  );
+                                },
+                          icon: const Icon(Icons.fact_check_outlined),
+                          label: const Text('Comprobar cancelación'),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
 
                 // ISSUE #40: Identificar también en
                 // cada tarjeta los datos almacenados.

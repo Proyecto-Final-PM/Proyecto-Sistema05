@@ -26,6 +26,7 @@ class ApiService {
 
   final Dio _dio;
   final CacheService cache;
+
   Future<void> Function()? _onSessionExpired;
 
   ApiService._internal()
@@ -64,11 +65,13 @@ class ApiService {
 
   void startSession(Usuario user, Future<void> Function() onSessionExpired) {
     _onSessionExpired = onSessionExpired;
+
     cache.startSession(user);
   }
 
   Future<void> endSession({int? storedUserId}) {
     _onSessionExpired = null;
+
     return cache.endSession(storedUserId: storedUserId);
   }
 
@@ -80,8 +83,6 @@ class ApiService {
   }
 
   // ISSUE #40: Consulta GET que incluye los metadatos.
-  // Permite desactivar la recuperación desde caché cuando
-  // se requiere información confirmada por el servidor.
   Future<ResultadoConsulta<dynamic>> getConMetadatos(
     String endpoint, {
     Map<String, dynamic>? queryParameters,
@@ -99,7 +100,7 @@ class ApiService {
   }
 
   Future<dynamic> post(String endpoint, {dynamic data}) {
-    return _request('POST', endpoint, data: data);
+    return _request('POST', endpoint, data: data, permitirCache: false);
   }
 
   Future<dynamic> postMultipart(String endpoint, {required FormData data}) {
@@ -113,11 +114,24 @@ class ApiService {
   }
 
   Future<dynamic> put(String endpoint, {dynamic data}) {
-    return _request('PUT', endpoint, data: data);
+    return _request('PUT', endpoint, data: data, permitirCache: false);
   }
 
   Future<dynamic> patch(String endpoint, {dynamic data}) {
-    return _request('PATCH', endpoint, data: data);
+    return _request('PATCH', endpoint, data: data, permitirCache: false);
+  }
+
+  // ISSUE #41: Identificar operaciones de escritura
+  // correspondientes a solicitudes y evidencias.
+  bool _esEscrituraSolicitud(String method, String endpoint) {
+    final esEscritura =
+        method == 'POST' ||
+        method == 'PUT' ||
+        method == 'PATCH' ||
+        method == 'DELETE';
+
+    return esEscritura &&
+        (endpoint == '/solicitudes' || endpoint.startsWith('/solicitudes/'));
   }
 
   Future<dynamic> _request(
@@ -130,6 +144,9 @@ class ApiService {
     String? contentType,
   }) async {
     final session = cache.session;
+
+    // ISSUE #41: Diferenciar consultas de escrituras.
+    final esEscritura = _esEscrituraSolicitud(method, endpoint);
 
     final read = method == 'GET'
         ? cache.beginRead(endpoint, queryParameters)
@@ -149,17 +166,27 @@ class ApiService {
       }
 
       final status = response.statusCode ?? 0;
+
       final fechaActualizacion = DateTime.now().toUtc();
 
-      if (status >= 200 && status < 300) {
-        if (read != null) {
-          await cache.store(read, response.data);
-        }
-
-        await _invalidateAfterMutation(session, method, endpoint);
+      // ISSUE #41: No considerar exitosa una respuesta
+      // que no corresponda a un código HTTP 2xx.
+      if (status < 200 || status >= 300) {
+        throw ApiException(
+          'El servidor no confirmó la operación.',
+          statusCode: status,
+          resultadoIncierto: esEscritura && (status == 0 || status >= 500),
+        );
       }
 
-      // Comprobar nuevamente después de las operaciones asíncronas.
+      if (read != null) {
+        await cache.store(read, response.data);
+      }
+
+      await _invalidateAfterMutation(session, method, endpoint);
+
+      // Comprobar nuevamente después de las operaciones
+      // asíncronas.
       if (!identical(session, cache.session)) {
         throw ApiException('La sesión cambió durante la consulta.');
       }
@@ -183,7 +210,8 @@ class ApiService {
         throw ApiException('La sesión cambió durante la consulta.');
       }
 
-      // Una sesión expirada nunca debe utilizar la caché.
+      // ISSUE #40 y #41: Una sesión expirada nunca
+      // debe utilizar la caché.
       if (e.response?.statusCode == 401 &&
           endpoint != '/auth/login' &&
           endpoint != '/auth/registro' &&
@@ -192,7 +220,9 @@ class ApiService {
         await onSessionExpired();
       }
 
-      final error = ApiException.fromDio(e);
+      // ISSUE #41: Clasificar el error considerando
+      // si corresponde a una operación de escritura.
+      final error = ApiException.fromDio(e, esEscritura: esEscritura);
 
       // ISSUE #40: Recuperar información almacenada únicamente
       // cuando exista un error de conectividad y la consulta
@@ -222,7 +252,6 @@ class ApiService {
           return cached.data;
         }
 
-        // ISSUE #40: Informar cuando no exista información local.
         throw ApiException(
           'No hay conexión y no existe información '
           'almacenada para esta consulta.',
@@ -231,9 +260,9 @@ class ApiService {
         );
       }
 
-      // ISSUE #40: Si permitirCache es false, el error de red
-      // se devuelve directamente sin recuperar datos locales.
-      // Los errores HTTP tampoco deben ocultarse con la caché.
+      // ISSUE #41: Las operaciones de escritura
+      // nunca recuperan resultados desde la caché.
+      // Tampoco se reenvían automáticamente.
       throw error;
     }
   }
@@ -270,18 +299,21 @@ class ApiService {
   // Guardar token.
   Future<void> guardarToken(String token) async {
     final preferences = await SharedPreferences.getInstance();
+
     await preferences.setString('token', token);
   }
 
   // Recuperar token.
   Future<String?> obtenerToken() async {
     final preferences = await SharedPreferences.getInstance();
+
     return preferences.getString('token');
   }
 
   // Eliminar token.
   Future<void> eliminarToken() async {
     final preferences = await SharedPreferences.getInstance();
+
     await preferences.remove('token');
   }
 }
@@ -289,65 +321,153 @@ class ApiService {
 // Manejo centralizado de errores.
 class ApiException implements Exception {
   final String message;
+
   final int? statusCode;
 
   // ISSUE #40: Clasificación de errores de conectividad.
   final bool esErrorDeConexion;
+
   final bool sinDatosEnCache;
+
+  // ISSUE #41: Indica que no se puede determinar
+  // si el servidor realizó una operación de escritura.
+  final bool resultadoIncierto;
 
   ApiException(
     this.message, {
     this.statusCode,
     this.esErrorDeConexion = false,
     this.sinDatosEnCache = false,
+    this.resultadoIncierto = false,
   });
 
-  factory ApiException.fromDio(DioException error) {
+  // ISSUE #41: Identificar errores de autenticación.
+  bool get sesionExpirada => statusCode == 401;
+
+  bool get accesoDenegado => statusCode == 403;
+
+  // ISSUE #41: Identificar errores del servidor.
+  bool get esErrorDelServidor =>
+      statusCode != null && statusCode! >= 500 && statusCode! < 600;
+
+  bool get servidorNoDisponible => statusCode == 503;
+
+  bool get errorInternoServidor => statusCode == 500;
+
+  factory ApiException.fromDio(DioException error, {bool esEscritura = false}) {
     final statusCode = error.response?.statusCode;
+
+    // ISSUE #41: Mensajes específicos para errores HTTP.
+    if (esEscritura && statusCode != null) {
+      switch (statusCode) {
+        case 401:
+          return ApiException(
+            'Tu sesión ha expirado. '
+            'Inicia sesión nuevamente.',
+            statusCode: statusCode,
+          );
+
+        case 403:
+          return ApiException(
+            'No tienes permisos para realizar esta operación.',
+            statusCode: statusCode,
+          );
+
+        case 500:
+          return ApiException(
+            'Error 500: ocurrió un problema interno '
+            'en el servidor. No se pudo confirmar la operación.',
+            statusCode: statusCode,
+            resultadoIncierto: true,
+          );
+
+        case 503:
+          return ApiException(
+            'Error 503: el servicio no está disponible '
+            'temporalmente. No se pudo confirmar la operación.',
+            statusCode: statusCode,
+            resultadoIncierto: true,
+          );
+      }
+    }
 
     switch (error.type) {
       case DioExceptionType.connectionTimeout:
+        return ApiException(
+          esEscritura
+              ? 'No se pudo establecer conexión con el servidor. '
+                    'Verifica tu conexión antes de continuar.'
+              : 'La conexión tardó demasiado. Intenta nuevamente.',
+          statusCode: statusCode,
+          esErrorDeConexion: statusCode == null,
+          resultadoIncierto: esEscritura,
+        );
+
       case DioExceptionType.sendTimeout:
       case DioExceptionType.receiveTimeout:
         return ApiException(
-          'La conexión tardó demasiado. Intenta nuevamente.',
+          esEscritura
+              ? 'Se agotó el tiempo de espera. '
+                    'No se pudo confirmar si el servidor '
+                    'realizó la operación.'
+              : 'La conexión tardó demasiado. Intenta nuevamente.',
           statusCode: statusCode,
           esErrorDeConexion: statusCode == null,
+          resultadoIncierto: esEscritura,
         );
 
       case DioExceptionType.connectionError:
         return ApiException(
-          'No se pudo conectar con el servidor. '
-          'Verifica que el backend esté funcionando.',
+          esEscritura
+              ? 'No se pudo comunicar con el servidor. '
+                    'Verifica tu conexión. '
+                    'No se pudo confirmar la operación.'
+              : 'No se pudo conectar con el servidor. '
+                    'Verifica que el backend esté funcionando.',
           statusCode: statusCode,
           esErrorDeConexion: statusCode == null,
+          resultadoIncierto: esEscritura,
         );
 
       case DioExceptionType.badResponse:
         final responseData = error.response?.data;
 
+        final resultadoIncierto =
+            esEscritura && (statusCode == null || statusCode >= 500);
+
         if (responseData is Map && responseData['error'] != null) {
           return ApiException(
             responseData['error'].toString(),
             statusCode: statusCode,
+            resultadoIncierto: resultadoIncierto,
           );
         }
 
         return ApiException(
           'Error del servidor (código $statusCode).',
           statusCode: statusCode,
+          resultadoIncierto: resultadoIncierto,
         );
 
       case DioExceptionType.cancel:
         return ApiException(
-          'La solicitud fue cancelada.',
+          esEscritura
+              ? 'El envío fue interrumpido. '
+                    'No se pudo confirmar la operación.'
+              : 'La solicitud fue cancelada.',
           statusCode: statusCode,
+          resultadoIncierto: esEscritura,
         );
 
       default:
         return ApiException(
-          'Ocurrió un error inesperado al comunicarse con el servidor.',
+          esEscritura
+              ? 'Ocurrió un error inesperado. '
+                    'No se pudo confirmar la operación.'
+              : 'Ocurrió un error inesperado al comunicarse '
+                    'con el servidor.',
           statusCode: statusCode,
+          resultadoIncierto: esEscritura,
         );
     }
   }

@@ -1497,13 +1497,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                       ? 'Obteniendo...'
                                       : 'Usar mi ubicación',
                                 ),
-                              accionDerecha: TextButton.icon(
-                                onPressed: _camposBloqueados
-                                    ? null
-                                    : _llenarCoordenadasEjemplo,
-                                icon: const Icon(Icons.gps_fixed, size: 16),
-                                label: const Text('AGS'),
-                              ),
+                              ),  
                             ),
                             const SizedBox(height: 12),
                             CampoFormulario(

@@ -1,9 +1,7 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/animaciones_base.dart';
-import '../../widgets/indicadores_animados.dart';
-
-import 'dart:async';
 
 import '../../core/breakpoints.dart';
 import '../../models/categoria.dart';
@@ -12,9 +10,11 @@ import '../../models/historial.dart';
 import '../../models/solicitud.dart';
 import '../../providers/auth_provider.dart';
 import '../../services/api_service.dart';
-import '../../services/operador.dart';
 import '../../services/conectividad_service.dart';
+import '../../services/operador.dart';
+import '../../widgets/animaciones_base.dart';
 import '../../widgets/contenedor_adaptable.dart';
+import '../../widgets/indicadores_animados.dart';
 
 class AdminOperadorScreen extends StatelessWidget {
   const AdminOperadorScreen({super.key, this.servicio});
@@ -1107,6 +1107,306 @@ class _PanelOperadorState extends State<_PanelOperador> {
     }
   }
 
+  Widget _construirFiltros(
+    BuildContext context,
+    int? valorFiltroCategoria,
+    bool esCelular,
+  ) {
+    final dropdownEstado = DropdownButtonFormField<EstadoSolicitud?>(
+      key: const ValueKey('filtro_estado_operador'),
+      initialValue: _filtroEstado,
+      isExpanded: true,
+      decoration: const InputDecoration(
+        labelText: 'Estado',
+        border: OutlineInputBorder(),
+      ),
+      items: [
+        const DropdownMenuItem<EstadoSolicitud?>(
+          value: null,
+          child: Text('Todos'),
+        ),
+        ...EstadoSolicitud.values.map(
+          (est) => DropdownMenuItem<EstadoSolicitud?>(
+            value: est,
+            child: Text(
+              _etiquetaEstado(est),
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+      onChanged: (val) {
+        setState(() => _filtroEstado = val);
+        _cargarSolicitudes();
+      },
+    );
+
+    final dropdownCategoria = DropdownButtonFormField<int?>(
+      key: ValueKey(valorFiltroCategoria),
+      initialValue: valorFiltroCategoria,
+      isExpanded: true,
+      decoration: InputDecoration(
+        labelText: 'Categoría',
+        border: const OutlineInputBorder(),
+        suffixIcon: _cargandoCategorias
+            ? const Padding(
+                padding: EdgeInsets.all(10),
+                child: IndicadorCargaAnimado(compacto: true),
+              )
+            : null,
+      ),
+      items: [
+        const DropdownMenuItem<int?>(
+          value: null,
+          child: Text('Todas'),
+        ),
+        ..._categorias.map(
+          (cat) => DropdownMenuItem<int?>(
+            value: cat.id,
+            child: Text(
+              cat.nombre,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ),
+      ],
+      onChanged: (val) {
+        setState(() => _filtroCategoria = val);
+        _cargarSolicitudes();
+      },
+    );
+
+    if (esCelular) {
+      return Column(
+        children: [
+          dropdownEstado,
+          const SizedBox(height: 12),
+          dropdownCategoria,
+        ],
+      );
+    }
+
+    return Row(
+      children: [
+        Expanded(child: dropdownEstado),
+        const SizedBox(width: 12),
+        Expanded(child: dropdownCategoria),
+      ],
+    );
+  }
+
+  Widget _construirAccionSolicitud(Solicitud s, EstadoSolicitud? siguiente) {
+    if (_pendientesDeConfirmar.contains(s.id)) {
+      return TextButton(
+        onPressed: _consultandoEstado.contains(s.id)
+            ? null
+            : () => _confirmarEstado(s.id),
+        child: const Text('Consultar estado'),
+      );
+    }
+
+    if (siguiente == null) {
+      return const SizedBox.shrink();
+    }
+
+    return FilledButton(
+      onPressed: _procesandoAccion ||
+              _recuperandoConexion ||
+              _estadoListado.sinConexion ||
+              _errorMensaje != null
+          ? null
+          : () => _avanzarEstado(s),
+      child: Text(_textoAccion(siguiente)),
+    );
+  }
+
+  Widget _construirListaSolicitudes(BuildContext context, bool esCelular) {
+    if (_cargando) {
+      return const IndicadorCargaAnimado(mensaje: 'Cargando solicitudes...');
+    }
+
+    if (_solicitudes.isEmpty) {
+      return _errorMensaje == null
+          ? const Center(child: Text('No hay solicitudes para mostrar.'))
+          : const SizedBox.shrink();
+    }
+
+    return ListView.separated(
+      key: const ValueKey('lista_solicitudes_operador'),
+      itemCount: _solicitudes.length,
+      separatorBuilder: (_, _) => const SizedBox(height: 8),
+      itemBuilder: (context, index) {
+        final s = _solicitudes[index];
+        final siguiente = _siguienteEstado(s);
+        final categoriaNombre = _nombreCategoria(s.categoriaId);
+        final seleccionada = _solicitudSeleccionada?.id == s.id;
+        final accionWidget = _construirAccionSolicitud(s, siguiente);
+
+        return AparicionEscalonada(
+          index: index,
+          child: Card(
+            key: ValueKey('solicitud_${s.id}'),
+            color: seleccionada
+                ? Theme.of(context).colorScheme.secondaryContainer.withValues(
+                      alpha: 0.35,
+                    )
+                : null,
+            child: InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => _seleccionarSolicitud(s),
+              child: Padding(
+                padding: const EdgeInsets.all(12),
+                child: esCelular
+                    ? Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '#${s.id} · $categoriaNombre '
+                            '(${_etiquetaEstado(s.estado)})',
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 4),
+                          Text(s.descripcion),
+                          Text(s.direccion),
+                          if (s.cantidadRecolectada != null)
+                            Text('Recolectado: ${s.cantidadRecolectada} kg'),
+                          if (accionWidget is! SizedBox) ...[
+                            const SizedBox(height: 10),
+                            Align(
+                              alignment: Alignment.centerRight,
+                              child: accionWidget,
+                            ),
+                          ],
+                        ],
+                      )
+                    : Row(
+                        crossAxisAlignment: CrossAxisAlignment.center,
+                        children: [
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  '#${s.id} · $categoriaNombre '
+                                  '(${_etiquetaEstado(s.estado)})',
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: Theme.of(context).textTheme.titleMedium,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  s.descripcion,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                Text(
+                                  s.direccion,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                ),
+                                if (s.cantidadRecolectada != null)
+                                  Text(
+                                    'Recolectado: ${s.cantidadRecolectada} kg',
+                                  ),
+                              ],
+                            ),
+                          ),
+                          if (accionWidget is! SizedBox) ...[
+                            const SizedBox(width: 12),
+                            accionWidget,
+                          ],
+                        ],
+                      ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _construirPanelHistorial(BuildContext context) {
+    final seleccionada = _solicitudSeleccionada;
+    if (seleccionada == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Historial de solicitud #${seleccionada.id}',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        const SizedBox(height: 8),
+        if (_estadoHistorial.sinConexion)
+          _avisoSinConexion(
+            recurso: 'Historial',
+            estado: _estadoHistorial,
+            reintentar: () => _seleccionarSolicitud(seleccionada),
+            cargando: _cargandoHistorial,
+          ),
+        Expanded(
+          child: _cargandoHistorial
+              ? const IndicadorCargaAnimado(
+                  mensaje: 'Cargando historial...',
+                  compacto: true,
+                )
+              : _errorHistorial != null
+              ? _estadoHistorial.sinConexion
+                    ? const SizedBox.shrink()
+                    : Center(
+                        child: SingleChildScrollView(
+                          child: Column(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Text(
+                                _errorHistorial!,
+                                textAlign: TextAlign.center,
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                              const SizedBox(height: 6),
+                              TextButton.icon(
+                                onPressed: () =>
+                                    _seleccionarSolicitud(seleccionada),
+                                icon: const Icon(Icons.refresh, size: 16),
+                                label: const Text('Reintentar'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      )
+              : _historialSeleccionado.isEmpty
+              ? const Center(child: Text('Sin registros en el historial.'))
+              : ListView.builder(
+                  key: ValueKey('historial_${seleccionada.id}'),
+                  itemCount: _historialSeleccionado.length,
+                  itemBuilder: (context, idx) {
+                    final h = _historialSeleccionado[idx];
+
+                    return AparicionEscalonada(
+                      index: idx,
+                      child: ListTile(
+                        dense: true,
+                        title: Text(_etiquetaAccionHistorial(h.accion)),
+                        subtitle: Text(
+                          '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
+                          ' → '
+                          '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                        ),
+                      ),
+                    );
+                  },
+                ),
+        ),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final int? valorFiltroCategoria =
@@ -1114,6 +1414,12 @@ class _PanelOperadorState extends State<_PanelOperador> {
             _categorias.any((c) => c.id == _filtroCategoria)
         ? _filtroCategoria
         : null;
+
+    final size = MediaQuery.sizeOf(context);
+    final esCelular = Breakpoints.esCelular(size.width);
+    final esEscritorio = Breakpoints.esEscritorio(size.width);
+    final mostrarLadoALado =
+        (esEscritorio || size.width >= 900) && _solicitudSeleccionada != null;
 
     return ContenedorAdaptable(
       mostrarNavegacionPrincipal: true,
@@ -1140,345 +1446,153 @@ class _PanelOperadorState extends State<_PanelOperador> {
         ],
       ),
       child: Padding(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.all(esCelular ? 12 : 16),
         child: Column(
           children: [
             // ISSUE #40: Mantener los avisos y filtros
             // desplazables para evitar que ocupen
             // todo el espacio disponible.
             Flexible(
-              flex: 1,
-              child: SingleChildScrollView(
-                child: Column(
-                  children: [
-                    _avisoSinConexion(
-                      recurso: 'Solicitudes',
-                      estado: _estadoListado,
-                      reintentar: _reintentarConexion,
-                      cargando: _cargando,
-                    ),
-
-                    _avisoSinConexion(
-                      recurso: 'Categorías',
-                      estado: _estadoCategorias,
-                      reintentar: _cargarCategorias,
-                      cargando: _cargandoCategorias,
-                    ),
-
-                    if (_errorCategorias != null &&
-                        !_estadoCategorias.sinConexion)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: Column(
-                          children: [
-                            Text(
-                              'Error al cargar categorías: '
-                              '$_errorCategorias',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _cargarCategorias,
-                              child: const Text('Reintentar categorías'),
-                            ),
-                          ],
-                        ),
-                      ),
-
-                    ValueListenableBuilder<bool>(
-                      valueListenable: _tieneBusquedaNotifier,
-                      builder: (context, tieneTexto, _) {
-                        return TextField(
-                          controller: _busquedaCtrl,
-                          decoration: InputDecoration(
-                            labelText: 'Buscar por descripción o dirección',
-                            prefixIcon: const Icon(Icons.search),
-                            suffixIcon: tieneTexto
-                                ? IconButton(
-                                    icon: const Icon(Icons.clear),
-                                    onPressed: () {
-                                      _busquedaCtrl.clear();
-                                      _cargarSolicitudes();
-                                    },
-                                  )
-                                : null,
-                          ),
-                          onChanged: (_) => _cargarSolicitudes(),
-                          onSubmitted: (_) => _cargarSolicitudes(),
-                        );
-                      },
-                    ),
-
-                    const SizedBox(height: 12),
-
-                    Row(
-                      children: [
-                        Expanded(
-                          child: DropdownButtonFormField<EstadoSolicitud?>(
-                            key: const ValueKey('filtro_estado_operador'),
-                            initialValue: _filtroEstado,
-                            isExpanded: true,
-                            decoration: const InputDecoration(
-                              labelText: 'Estado',
-                            ),
-                            items: [
-                              const DropdownMenuItem<EstadoSolicitud?>(
-                                value: null,
-                                child: Text('Todos'),
-                              ),
-                              ...EstadoSolicitud.values.map(
-                                (est) => DropdownMenuItem<EstadoSolicitud?>(
-                                  value: est,
-                                  child: Text(
-                                    _etiquetaEstado(est),
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            onChanged: (val) {
-                              setState(() => _filtroEstado = val);
-
-                              _cargarSolicitudes();
-                            },
-                          ),
-                        ),
-
-                        const SizedBox(width: 12),
-
-                        Expanded(
-                          child: DropdownButtonFormField<int?>(
-                            key: ValueKey(valorFiltroCategoria),
-                            initialValue: valorFiltroCategoria,
-                            isExpanded: true,
-                            decoration: InputDecoration(
-                              labelText: 'Categoría',
-                              suffixIcon: _cargandoCategorias
-                                ? const Padding(
-                                    padding: EdgeInsets.all(10),
-                                    child: IndicadorCargaAnimado(compacto: true),
-                                  )
-                                : null,
-                            ),
-                            items: [
-                              const DropdownMenuItem<int?>(
-                                value: null,
-                                child: Text('Todas'),
-                              ),
-                              ..._categorias.map(
-                                (cat) => DropdownMenuItem<int?>(
-                                  value: cat.id,
-                                  child: Text(
-                                    cat.nombre,
-                                    overflow: TextOverflow.ellipsis,
-                                  ),
-                                ),
-                              ),
-                            ],
-                            onChanged: (val) {
-                              setState(() => _filtroCategoria = val);
-
-                              _cargarSolicitudes();
-                            },
-                          ),
-                        ),
-                      ],
-                    ),
-
-                    const SizedBox(height: 16),
-
-                    if (_errorMensaje != null && !_estadoListado.sinConexion)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: 12),
-                        child: Column(
-                          children: [
-                            Text(
-                              'No se pudo actualizar el listado: '
-                              '$_errorMensaje',
-                              style: TextStyle(
-                                color: Theme.of(context).colorScheme.error,
-                              ),
-                            ),
-                            TextButton(
-                              onPressed: _cargarSolicitudes,
-                              child: const Text('Reintentar listado'),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
+              flex: 0,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: size.height * (size.width > size.height ? 0.36 : 0.42),
                 ),
-              ),
-            ),
+                child: SingleChildScrollView(
+                  child: Column(
+                    children: [
+                      _avisoSinConexion(
+                        recurso: 'Solicitudes',
+                        estado: _estadoListado,
+                        reintentar: _reintentarConexion,
+                        cargando: _cargando,
+                      ),
 
-            Expanded(
-              flex: 2,
-              child: _cargando
-                  ? const IndicadorCargaAnimado(mensaje: 'Cargando solicitudes...')
-                  : _solicitudes.isEmpty
-                  ? (_errorMensaje == null
-                        ? const Center(
-                            child: Text('No hay solicitudes para mostrar.'),
-                          )
-                        : const SizedBox.shrink())
-                  : ListView.separated(
-                      key: const ValueKey('lista_solicitudes_operador'),
-                      itemCount: _solicitudes.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final s = _solicitudes[index];
+                      _avisoSinConexion(
+                        recurso: 'Categorías',
+                        estado: _estadoCategorias,
+                        reintentar: _cargarCategorias,
+                        cargando: _cargandoCategorias,
+                      ),
 
-                        final siguiente = _siguienteEstado(s);
-
-                        final categoriaNombre = _nombreCategoria(s.categoriaId);
-
-                        return AparicionEscalonada(
-                          index: index,
-                          child: Card(
-                            key: ValueKey('solicitud_${s.id}'),
-                            child: ListTile(
-                              title: Text(
-                                '#${s.id} · $categoriaNombre '
-                                '(${_etiquetaEstado(s.estado)})',
+                      if (_errorCategorias != null &&
+                          !_estadoCategorias.sinConexion)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Column(
+                            children: [
+                              Text(
+                                'Error al cargar categorías: '
+                                '$_errorCategorias',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
                               ),
-                              subtitle: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(s.descripcion),
-                                  Text(s.direccion),
-
-                                  if (s.cantidadRecolectada != null)
-                                    Text(
-                                      'Recolectado: '
-                                      '${s.cantidadRecolectada} kg',
-                                    ),
-                                ],
+                              TextButton(
+                                onPressed: _cargarCategorias,
+                                child: const Text('Reintentar categorías'),
                               ),
-                              isThreeLine: true,
-                              onTap: () => _seleccionarSolicitud(s),
-                              trailing: _pendientesDeConfirmar.contains(s.id)
-                                  ? TextButton(
-                                      onPressed: _consultandoEstado.contains(s.id)
-                                          ? null
-                                          : () => _confirmarEstado(s.id),
-                                      child: const Text('Consultar estado'),
-                                    )
-                                  : siguiente != null
-                                  ? FilledButton(
-                                      onPressed:
-                                          _procesandoAccion ||
-                                              _recuperandoConexion ||
-                                              _estadoListado.sinConexion ||
-                                              _errorMensaje != null
-                                          ? null
-                                          : () => _avanzarEstado(s),
-                                      child: Text(_textoAccion(siguiente)),
+                            ],
+                          ),
+                        ),
+
+                      ValueListenableBuilder<bool>(
+                        valueListenable: _tieneBusquedaNotifier,
+                        builder: (context, tieneTexto, _) {
+                          return TextField(
+                            controller: _busquedaCtrl,
+                            textInputAction: TextInputAction.search,
+                            decoration: InputDecoration(
+                              labelText: 'Buscar por descripción o dirección',
+                              border: const OutlineInputBorder(),
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: tieneTexto
+                                  ? IconButton(
+                                      tooltip: 'Limpiar búsqueda',
+                                      icon: const Icon(Icons.clear),
+                                      onPressed: () {
+                                        _busquedaCtrl.clear();
+                                        _cargarSolicitudes();
+                                      },
                                     )
                                   : null,
                             ),
-                          ),
-                        );
-                      },
-                    ),
-            ),
-
-            if (_solicitudSeleccionada != null) ...[
-              const Divider(height: 24),
-
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Text(
-                  'Historial de solicitud '
-                  '#${_solicitudSeleccionada!.id}',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-
-              const SizedBox(height: 8),
-
-              // ISSUE #40: Historial con aviso independiente.
-              Flexible(
-                flex: 1,
-                child: Column(
-                  children: [
-                    if (_estadoHistorial.sinConexion)
-                      Flexible(
-                        child: SingleChildScrollView(
-                          child: _avisoSinConexion(
-                            recurso: 'Historial',
-                            estado: _estadoHistorial,
-                            reintentar: () {
-                              final seleccionada = _solicitudSeleccionada;
-
-                              if (seleccionada != null) {
-                                _seleccionarSolicitud(seleccionada);
-                              }
-                            },
-                            cargando: _cargandoHistorial,
-                          ),
-                        ),
+                            onChanged: (_) => _cargarSolicitudes(),
+                            onSubmitted: (_) => _cargarSolicitudes(),
+                          );
+                        },
                       ),
 
-                    Expanded(
-                      child: _cargandoHistorial
-                          ? const IndicadorCargaAnimado(
-                              mensaje: 'Cargando historial...',
-                              compacto: true,
-                            )
-                          : _errorHistorial != null
-                          ? _estadoHistorial.sinConexion
-                                ? const SizedBox.shrink()
-                                : Center(
-                                    child: SingleChildScrollView(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          Text(
-                                            _errorHistorial!,
-                                            textAlign: TextAlign.center,
-                                            style: TextStyle(
-                                              color: Theme.of(context).colorScheme.error,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 6),
-                                          TextButton.icon(
-                                            onPressed: () =>
-                                                _seleccionarSolicitud(_solicitudSeleccionada!),
-                                            icon: const Icon(Icons.refresh, size: 16),
-                                            label: const Text('Reintentar'),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  )
-                          : _historialSeleccionado.isEmpty
-                          ? const Center(child: Text('Sin registros en el historial.'))
-                          : ListView.builder(
-                              key: ValueKey('historial_${_solicitudSeleccionada!.id}'),
-                              itemCount: _historialSeleccionado.length,
-                              itemBuilder: (context, idx) {
-                                final h = _historialSeleccionado[idx];
+                      const SizedBox(height: 12),
 
-                                return AparicionEscalonada(
-                                  index: idx,
-                                  child: ListTile(
-                                    dense: true,
-                                    title: Text(_etiquetaAccionHistorial(h.accion)),
-                                    subtitle: Text(
-                                      '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
-                                      ' → '
-                                      '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
-                                    ),
-                                  ),
-                                );
-                              },
-                            ),
-                    ),
-                  ],
+                      _construirFiltros(
+                        context,
+                        valorFiltroCategoria,
+                        esCelular,
+                      ),
+
+                      if (_errorMensaje != null &&
+                          !_estadoListado.sinConexion) ...[
+                        const SizedBox(height: 12),
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 4),
+                          child: Column(
+                            children: [
+                              Text(
+                                'No se pudo actualizar el listado: '
+                                '$_errorMensaje',
+                                style: TextStyle(
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                              TextButton(
+                                onPressed: _cargarSolicitudes,
+                                child: const Text('Reintentar listado'),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
                 ),
               ),
-            ],
+            ),
+
+            const SizedBox(height: 12),
+
+            Expanded(
+              child: mostrarLadoALado
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(
+                          flex: 3,
+                          child: _construirListaSolicitudes(context, false),
+                        ),
+                        const VerticalDivider(width: 24, thickness: 1),
+                        Expanded(
+                          flex: 2,
+                          child: _construirPanelHistorial(context),
+                        ),
+                      ],
+                    )
+                  : Column(
+                      children: [
+                        Expanded(
+                          flex: _solicitudSeleccionada != null ? 2 : 1,
+                          child: _construirListaSolicitudes(context, esCelular),
+                        ),
+                        if (_solicitudSeleccionada != null) ...[
+                          const Divider(height: 20),
+                          Expanded(
+                            flex: 1,
+                            child: _construirPanelHistorial(context),
+                          ),
+                        ],
+                      ],
+                    ),
+            ),
           ],
         ),
       ),
@@ -1551,18 +1665,21 @@ class _DialogoCantidadRecolectadaState
   Widget build(BuildContext context) {
     return AlertDialog(
       title: Text('Finalizar solicitud #${widget.solicitudId}'),
-      content: Form(
-        key: _formKey,
-        child: TextFormField(
-          controller: _ctrl,
-          autofocus: true,
-          keyboardType: const TextInputType.numberWithOptions(decimal: true),
-          decoration: const InputDecoration(
-            labelText: 'Cantidad recolectada (kg)',
-            hintText: 'Ej. 12.50',
+      content: SingleChildScrollView(
+        child: Form(
+          key: _formKey,
+          child: TextFormField(
+            controller: _ctrl,
+            autofocus: true,
+            textInputAction: TextInputAction.done,
+            keyboardType: const TextInputType.numberWithOptions(decimal: true),
+            decoration: const InputDecoration(
+              labelText: 'Cantidad recolectada (kg)',
+              hintText: 'Ej. 12.50',
+            ),
+            validator: widget.validador,
+            onFieldSubmitted: (_) => _confirmar(),
           ),
-          validator: widget.validador,
-          onFieldSubmitted: (_) => _confirmar(),
         ),
       ),
       actions: [

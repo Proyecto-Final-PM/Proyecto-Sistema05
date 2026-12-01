@@ -44,7 +44,8 @@ class UbicacionService {
     if (kIsWeb) return true;
 
     return defaultTargetPlatform == TargetPlatform.android ||
-        defaultTargetPlatform == TargetPlatform.iOS;
+        defaultTargetPlatform == TargetPlatform.iOS ||
+        defaultTargetPlatform == TargetPlatform.windows;
   }
 
   // Obtener la ubicación actual.

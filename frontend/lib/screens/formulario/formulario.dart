@@ -4,19 +4,20 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/indicadores_animados.dart';
+
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
 import '../../models/categoria.dart';
 import '../../models/solicitud.dart';
 import '../../providers/solicitud_provider.dart';
+import '../../services/api_service.dart';
+import '../../services/conectividad_service.dart';
 import '../../services/imagen_service.dart';
-import '../../widgets/boton_formulario.dart';
+import '../../services/ubicacion_service.dart';
+//import '../../widgets/boton_formulario.dart';
 import '../../widgets/campo_formulario.dart';
 import '../../widgets/contenedor_adaptable.dart';
-import '../../services/ubicacion_service.dart';
-import '../../services/conectividad_service.dart';
-import '../../services/api_service.dart';
+import '../../widgets/indicadores_animados.dart';
 
 class FormularioScreen extends StatefulWidget {
   final Solicitud? solicitudInicial;
@@ -138,10 +139,13 @@ class _FormularioScreenState extends State<FormularioScreen> {
       context: context,
       barrierDismissible: false,
       builder: (dialogContext) {
+        final maxDialogWidth = MediaQuery.sizeOf(dialogContext).width * 0.9;
+        final anchoContenido = maxDialogWidth < 480 ? maxDialogWidth : 480.0;
+
         return AlertDialog(
           title: Text(titulo),
           content: SizedBox(
-            width: 480,
+            width: anchoContenido,
             child: SingleChildScrollView(
               child: Column(
                 mainAxisSize: MainAxisSize.min,
@@ -706,7 +710,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
     return null;
   }
 
-  
   Future<void> _usarMiUbicacion() async {
     if (_obteniendoUbicacion || _enviando) return;
 
@@ -749,7 +752,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
       }
     }
   }
-
 
   void _limpiarFormulario() {
     // ISSUE #41: No eliminar datos durante un envío
@@ -951,7 +953,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
           error?.message ?? 'No se pudo guardar la solicitud.',
         );
 
-        // No limpiar campos ni cerrar el formulario.
         return;
       }
 
@@ -969,14 +970,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
                     'subir la fotografía.',
           );
 
-          // Conservar el ID y la fotografía para evitar
-          // crear una segunda solicitud al reintentar.
           return;
         }
       }
 
-      // Mostrar éxito únicamente después de una
-      // respuesta confirmada.
       if (_regresarAlListado) {
         Navigator.of(context).pop(true);
       } else {
@@ -1050,9 +1047,36 @@ class _FormularioScreenState extends State<FormularioScreen> {
     required IconData icono,
     required String titulo,
     Widget? accionDerecha,
+    bool apilarAccion = false,
   }) {
     final scheme = Theme.of(context).colorScheme;
     final textTheme = Theme.of(context).textTheme;
+
+    if (accionDerecha != null && apilarAccion) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(icono, size: 18, color: scheme.primary),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  titulo,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: textTheme.titleSmall?.copyWith(
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          accionDerecha,
+        ],
+      );
+    }
 
     return Row(
       children: [
@@ -1225,10 +1249,8 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             'información sin perder los datos.',
                   style: TextStyle(color: colores.onErrorContainer),
                 ),
-                // ISSUE #41: Permitir comprobar operaciones pendientes.
                 if (operacionIncierta) ...[
                   const SizedBox(height: 10),
-
                   OutlinedButton.icon(
                     onPressed:
                         _revisandoOperacion ||
@@ -1239,9 +1261,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             aviso != null
                         ? null
                         : _revisarOperacionIncierta,
-
                     icon: const Icon(Icons.fact_check_outlined),
-
                     label: Text(
                       _revisandoOperacion
                           ? 'Comprobando...'
@@ -1265,6 +1285,10 @@ class _FormularioScreenState extends State<FormularioScreen> {
     final isDark = theme.brightness == Brightness.dark;
     final solicitudProvider = context.watch<SolicitudProvider>();
 
+    final size = MediaQuery.sizeOf(context);
+    final esCelular = Breakpoints.esCelular(size.width);
+    final esLandscape = size.width > size.height;
+
     final fondoPantalla = isDark
         ? const Color(0xFF0E1310)
         : scheme.surfaceContainerLowest;
@@ -1284,8 +1308,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
         : const Color(0xFFD9F2DF);
 
     final caracteresDesc = _descripcionCtrl.text.trim().length;
+    final altoPreviewFoto = esLandscape ? 155.0 : 190.0;
 
-    final pantalla = ContenedorAdaptable(
+    return ContenedorAdaptable(
       mostrarNavegacionPrincipal: !_esEdicion,
       indiceSeleccionado: 2,
       anchoMaximo: Breakpoints.anchoMaximoContenido,
@@ -1298,19 +1323,24 @@ class _FormularioScreenState extends State<FormularioScreen> {
           overflow: TextOverflow.ellipsis,
         ),
         actions: [
-          IconButton(
-            tooltip: 'Limpiar campos',
-            onPressed: _camposBloqueados || _seleccionandoImagen
-                ? null
-                : _limpiarFormulario,
-            icon: const Icon(Icons.cleaning_services_outlined),
+          Padding(
+            padding: const EdgeInsets.only(right: 4),
+            child: IconButton(
+              tooltip: 'Limpiar campos',
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints.tightFor(width: 40, height: 40),
+              onPressed: _camposBloqueados || _seleccionandoImagen
+                  ? null
+                  : _limpiarFormulario,
+              icon: const Icon(Icons.cleaning_services_outlined),
+            ),
           ),
         ],
       ),
       child: ColoredBox(
         color: fondoPantalla,
         child: SingleChildScrollView(
-          padding: const EdgeInsets.all(20),
+          padding: EdgeInsets.all(esCelular ? 14 : 20),
           child: Center(
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 660),
@@ -1353,13 +1383,12 @@ class _FormularioScreenState extends State<FormularioScreen> {
                       side: BorderSide(color: bordeTarjeta),
                     ),
                     child: Padding(
-                      padding: const EdgeInsets.all(22),
+                      padding: EdgeInsets.all(esCelular ? 16 : 22),
                       child: Form(
                         key: _formKey,
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.stretch,
                           children: [
-                            // ISSUE #41: Mostrar el estado de conexión.
                             _construirAvisoEscritura(solicitudProvider),
                             if (_hayErrorValidacion) ...[
                               Container(
@@ -1481,6 +1510,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               context: context,
                               icono: Icons.pin_drop_outlined,
                               titulo: 'Ubicación de recolección',
+                              apilarAccion: esCelular,
                               accionDerecha: OutlinedButton.icon(
                                 onPressed: (_obteniendoUbicacion || _enviando)
                                     ? null
@@ -1489,7 +1519,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                     ? const SizedBox(
                                         width: 16,
                                         height: 16,
-                                        child: CircularProgressIndicator(strokeWidth: 2),
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                        ),
                                       )
                                     : const Icon(Icons.my_location, size: 18),
                                 label: Text(
@@ -1497,7 +1529,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                       ? 'Obteniendo...'
                                       : 'Usar mi ubicación',
                                 ),
-                              ),  
+                              ),
                             ),
                             const SizedBox(height: 12),
                             CampoFormulario(
@@ -1604,8 +1636,11 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                       future: _imagenSeleccionada!
                                           .readAsBytes(),
                                       builder: (context, snapshot) {
-                                        if (snapshot.connectionState == ConnectionState.waiting) {
-                                          return const IndicadorCargaAnimado(compacto: true);
+                                        if (snapshot.connectionState ==
+                                            ConnectionState.waiting) {
+                                          return const IndicadorCargaAnimado(
+                                            compacto: true,
+                                          );
                                         }
 
                                         if (snapshot.hasError ||
@@ -1621,7 +1656,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                           ),
                                           child: Image.memory(
                                             snapshot.data!,
-                                            height: 190,
+                                            height: altoPreviewFoto,
                                             width: double.infinity,
                                             fit: BoxFit.cover,
                                           ),
@@ -1686,83 +1721,60 @@ class _FormularioScreenState extends State<FormularioScreen> {
                               ),
                             ),
 
-                            const SizedBox(height: 22),
+                            const SizedBox(height: 20),
 
-                            BotonPrimarioFormulario(
-                              texto: _subiendoEvidencia
-                                  ? 'Subiendo fotografía...'
-                                  : _enviando
-                                  ? 'Guardando...'
-                                  : _solicitudCreadaId != null
-                                  ? 'Reintentar subida'
-                                  : _esEdicion
-                                  ? 'Guardar cambios'
-                                  : 'Crear solicitud',
-                              icono: _solicitudCreadaId != null
-                                  ? Icons.refresh
-                                  : _esEdicion
-                                  ? Icons.save_outlined
-                                  : Icons.add_circle_outline,
-                              cargando: _enviando || _subiendoEvidencia,
-                              // ISSUE #41: Evitar envíos simultáneos y permitir
-                              // reintentar fotografías sin depender de las categorías.
-                              onPressed:
-                                  _enviando ||
-                                      _subiendoEvidencia ||
-                                      _seleccionandoImagen ||
-                                      _revisandoOperacion ||
-                                      solicitudProvider.escribiendo ||
-                                      _tieneOperacionIncierta(
-                                        solicitudProvider,
-                                      ) ||
-                                      (_solicitudCreadaId == null &&
-                                          _categoriaValida(solicitudProvider) ==
-                                              null)
-                                  ? null
-                                  : _guardarSolicitud,
+                            SizedBox(
+                              width: double.infinity,
+                              height: 48,
+                              child: FilledButton(
+                                onPressed:
+                                    _enviando ||
+                                        _subiendoEvidencia ||
+                                        _seleccionandoImagen ||
+                                        _revisandoOperacion ||
+                                        solicitudProvider.escribiendo ||
+                                        _tieneOperacionIncierta(solicitudProvider) ||
+                                        (_solicitudCreadaId == null &&
+                                            _categoriaValida(solicitudProvider) == null)
+                                    ? null
+                                    : _guardarSolicitud,
+                                child: _enviando || _subiendoEvidencia
+                                    ? const SizedBox(
+                                        width: 20,
+                                        height: 20,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2.2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : Text(
+                                        _solicitudCreadaId != null
+                                            ? 'Reintentar fotografía'
+                                            : _esEdicion
+                                            ? 'Guardar cambios'
+                                            : 'Registrar solicitud',
+                                      ),
+                              ),
                             ),
+
                             if (_errorEvidencia != null) ...[
                               const SizedBox(height: 10),
                               Text(
                                 'La solicitud ya fue creada, pero no se pudo subir la fotografía. '
                                 'Puedes seleccionar otra imagen o reintentar.',
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: alertaColor,
+                                  fontWeight: FontWeight.w600,
                                 ),
                               ),
+                              const SizedBox(height: 4),
                               Text(
                                 _errorEvidencia!,
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
+                                style: textTheme.bodySmall?.copyWith(
+                                  color: alertaColor,
                                 ),
                               ),
                             ],
-                            const SizedBox(height: 10),
-                            BotonSecundarioFormulario(
-                              texto: _regresarAlListado
-                                  ? 'Cancelar'
-                                  : 'Ver Listado',
-                              icono: _regresarAlListado
-                                  ? Icons.close
-                                  : Icons.list_alt,
-                              onPressed:
-                                  _enviando ||
-                                      _subiendoEvidencia ||
-                                      _revisandoOperacion ||
-                                      _seleccionandoImagen ||
-                                      _tieneOperacionIncierta(solicitudProvider)
-                                  ? null
-                                  : () {
-                                      if (_regresarAlListado) {
-                                        Navigator.pop(context);
-                                      } else {
-                                        Navigator.pushNamed(
-                                          context,
-                                          AppRoutes.listado,
-                                        );
-                                      }
-                                    },
-                            ),
                           ],
                         ),
                       ),
@@ -1774,15 +1786,6 @@ class _FormularioScreenState extends State<FormularioScreen> {
           ),
         ),
       ),
-    );
-    return PopScope(
-      canPop:
-          !_enviando &&
-          !_subiendoEvidencia &&
-          !_revisandoOperacion &&
-          !_seleccionandoImagen &&
-          !_tieneOperacionIncierta(solicitudProvider),
-      child: pantalla,
     );
   }
 }

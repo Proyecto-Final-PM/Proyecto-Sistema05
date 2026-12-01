@@ -1,13 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/indicadores_animados.dart';
+
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
 import '../../models/enums.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
-import '../../widgets/contenedor_adaptable.dart';
 import '../../widgets/animaciones_base.dart';
+import '../../widgets/contenedor_adaptable.dart';
+import '../../widgets/indicadores_animados.dart';
 
 class PrincipalScreen extends StatefulWidget {
   const PrincipalScreen({super.key});
@@ -134,6 +135,9 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
     final provider = context.watch<SolicitudProvider>();
     final destinos = _obtenerDestinos(usuario?.rol);
     final indiceSeguro = _indiceActual < destinos.length ? _indiceActual : 0;
+    final size = MediaQuery.sizeOf(context);
+    final esCelular = Breakpoints.esCelular(size.width);
+    final esApaisado = size.width > size.height;
 
     return ContenedorAdaptable(
       appBar: AppBar(
@@ -148,32 +152,37 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
       onSeleccionarDestino: (indice) =>
           _alSeleccionarDestino(indice, usuario?.rol),
       anchoMaximo: Breakpoints.anchoMaximoContenido,
-      child: Padding(
-        padding: const EdgeInsets.all(20),
-        child: SingleChildScrollView(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                '¡Hola, ${usuario?.nombre ?? 'Usuario'}!',
-                style: Theme.of(context).textTheme.headlineMedium,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Rol: ${usuario?.rol.etiquetaVisible ?? 'Usuario'}',
-              ),
-              const SizedBox(height: 24),
-              if (provider.cargandoResumen)
-                const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 16),
-                  child: IndicadorCargaAnimado(compacto: true),
-                )
-              else if (provider.errorResumen != null)
-                _construirError(provider)
-              else
-                _construirResumen(provider),
-            ],
-          ),
+      child: SingleChildScrollView(
+        padding: EdgeInsets.symmetric(
+          horizontal: esCelular ? 16 : 24,
+          vertical: esApaisado ? 14 : 20,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '¡Hola, ${usuario?.nombre ?? 'Usuario'}!',
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.headlineMedium,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Rol: ${usuario?.rol.etiquetaVisible ?? 'Usuario'}',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            SizedBox(height: esApaisado ? 16 : 24),
+            if (provider.cargandoResumen)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: IndicadorCargaAnimado(compacto: true),
+              )
+            else if (provider.errorResumen != null)
+              _construirError(provider)
+            else
+              _construirResumen(provider),
+          ],
         ),
       ),
     );
@@ -187,7 +196,10 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
           children: [
             const Text('No se pudo cargar el resumen.'),
             const SizedBox(height: 8),
-            Text(provider.errorResumen!),
+            Text(
+              provider.errorResumen!,
+              textAlign: TextAlign.center,
+            ),
             const SizedBox(height: 12),
             ElevatedButton(
               onPressed: provider.cargarResumen,
@@ -254,9 +266,9 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
         LayoutBuilder(
           builder: (context, constraints) {
             final ancho = constraints.maxWidth;
-            final columnas = ancho >= 900
+            final columnas = ancho >= Breakpoints.escritorioMinimo
                 ? 3
-                : ancho >= 600
+                : ancho >= Breakpoints.movilMaximo
                     ? 2
                     : 1;
 
@@ -268,7 +280,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                 crossAxisCount: columnas,
                 crossAxisSpacing: 12,
                 mainAxisSpacing: 12,
-                childAspectRatio: columnas == 1 ? 2.5 : 2.2,
+                childAspectRatio: columnas == 1 ? 2.4 : 2.1,
               ),
               itemBuilder: (context, index) {
                 final tarjeta = tarjetas[index];

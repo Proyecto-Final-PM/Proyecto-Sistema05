@@ -2,6 +2,7 @@ const pool = require('../config/db');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { randomUUID } = require('node:crypto');
+const { registrarError } = require('../utils/logger');
 
 // Ruta absoluta de almacenamiento
 const UPLOADS_DIR = path.resolve(
@@ -167,11 +168,15 @@ async function crear(solicitudId, usuarioId, archivo, rol) {
 
     } catch (error) {
 
-        await conexion.rollback().catch(console.error);
+        await conexion.rollback().catch(() => {
+            registrarError('Evidencias: no fue posible revertir la transacción.');
+        });
 
         // Eliminar el archivo si falla el registro
         if (archivoGuardado) {
-            await fs.unlink(rutaArchivo).catch(console.error);
+            await fs.unlink(rutaArchivo).catch(() => {
+                registrarError('Evidencias: no fue posible eliminar el archivo.');
+            });
         }
 
         throw error;

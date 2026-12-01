@@ -136,6 +136,28 @@ Cuando ocurre un error, la API devuelve un código HTTP y un objeto JSON con la 
 | 500 | Error interno del servidor |
 | 503 | Servicio no disponible (no hay conexión con la base de datos) |
 
+### Error común 503
+
+Los endpoints que dependen de MySQL pueden devolver HTTP 503 cuando se
+identifica un error de conexión con la base de datos o cuando el pool de
+conexiones no puede atender nuevas operaciones debido a su saturación.
+
+```json
+{
+    "error": "El servicio de base de datos no está disponible temporalmente"
+}
+```
+
+Este error indica una indisponibilidad temporal del servicio y no debe
+interpretarse como un error de autenticación.
+
+El endpoint `/api/health/db` conserva su estructura específica de respuesta,
+descrita en la sección 6.2.
+
+Las operaciones de escritura no deben reenviarse automáticamente después de
+un error de disponibilidad, debido al riesgo de duplicar operaciones cuyo
+resultado no pudo confirmarse.
+
 **Error común 401.** Todos los endpoints protegidos pueden responder:
 
 ```json

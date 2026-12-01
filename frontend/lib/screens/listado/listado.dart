@@ -11,6 +11,7 @@ import '../../models/enums.dart';
 import '../../models/usuario.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/solicitud_provider.dart';
+import '../detalle/detalle.dart';
 import '../formulario/formulario.dart';
 import '../../providers/shake_provider.dart';
 import '../../services/shake_detector.dart';
@@ -26,10 +27,13 @@ class ListadoScreen extends StatefulWidget {
 }
 
 class _ListadoScreenState extends State<ListadoScreen> {
+  static const double _umbralPantallaAncha = 900.0;
+
   final TextEditingController _busquedaController = TextEditingController();
 
   late final ShakeDetector _shakeDetector;
   ShakeProvider? _shakeProvider;
+  int? _solicitudSeleccionadaId;
 
   @override
   void initState() {
@@ -63,6 +67,12 @@ class _ListadoScreenState extends State<ListadoScreen> {
       }
 
       if (!mounted) return;
+
+      if (solicitudProvider.solicitudes.isNotEmpty) {
+        setState(() {
+          _solicitudSeleccionadaId ??= solicitudProvider.solicitudes.first.id;
+        });
+      }
 
       _shakeProvider = shakeProvider;
       _shakeProvider!.addListener(_sincronizarDetector);
@@ -120,6 +130,21 @@ class _ListadoScreenState extends State<ListadoScreen> {
     }
   }
 
+  void _abrirDetalle(int solicitudId, {required bool esPantallaAncha}) {
+    if (esPantallaAncha) {
+      setState(() {
+        _solicitudSeleccionadaId = solicitudId;
+      });
+      return;
+    }
+
+    Navigator.pushNamed(
+      context,
+      AppRoutes.detalle,
+      arguments: solicitudId,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final usuario = context.watch<AuthProvider>().usuario;
@@ -130,64 +155,163 @@ class _ListadoScreenState extends State<ListadoScreen> {
       anchoMaximo: Breakpoints.anchoMaximoContenido,
       appBar: AppBar(
         automaticallyImplyLeading: false,
-        title: const Text(
-          'Solicitudes',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
         centerTitle: false,
-        actions: [
-          // ISSUE #40: Actualización manual.
-          Consumer<SolicitudProvider>(
-            builder: (context, provider, child) {
-              return IconButton(
-                tooltip: 'Actualizar',
-                visualDensity: VisualDensity.compact,
-                onPressed: provider.cargandoSolicitudes
-                    ? null
-                    : provider.reintentarListado,
-                icon: const Icon(Icons.refresh),
-              );
-            },
-          ),
-        ],
+        title: Row(
+          children: [
+            const Expanded(
+              child: Text(
+                'Solicitudes',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+            Consumer<SolicitudProvider>(
+              builder: (context, provider, child) {
+                return IconButton(
+                  tooltip: 'Actualizar',
+                  padding: EdgeInsets.zero,
+                  visualDensity: VisualDensity.compact,
+                  constraints: const BoxConstraints.tightFor(
+                    width: 36,
+                    height: 36,
+                  ),
+                  iconSize: 20,
+                  onPressed: provider.cargandoSolicitudes
+                      ? null
+                      : provider.reintentarListado,
+                  icon: const Icon(Icons.refresh),
+                );
+              },
+            ),
+          ],
+        ),
       ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => _abrirFormulario(),
         icon: const Icon(Icons.add),
         label: const Text('Nueva solicitud'),
       ),
-      child: Consumer<SolicitudProvider>(
-        builder: (context, provider, child) {
-          return Padding(
-            padding: const EdgeInsets.all(16),
-            child: Column(
-              children: [
-                // ISSUE #40: Permitir desplazamiento
-                // de los filtros y avisos.
-                Flexible(
-                  flex: 2,
-                  child: SingleChildScrollView(
-                    child: Column(
-                      children: [
-                        _construirAvisos(provider),
-                        _construirBusqueda(provider),
-                        const SizedBox(height: 12),
-                        _construirFiltros(provider),
-                        const SizedBox(height: 16),
-                      ],
-                    ),
-                  ),
-                ),
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final esPantallaAncha = constraints.maxWidth >= _umbralPantallaAncha;
 
-                Expanded(
-                  flex: 3,
-                  child: _construirContenido(provider, usuario),
-                ),
-              ],
-            ),
+          return Consumer<SolicitudProvider>(
+            builder: (context, provider, child) {
+              final panelListado = _construirPanelListado(
+                provider: provider,
+                usuario: usuario,
+                esPantallaAncha: esPantallaAncha,
+              );
+
+              if (!esPantallaAncha) {
+                return panelListado;
+              }
+
+              final existeSeleccionada =
+                  _solicitudSeleccionadaId != null &&
+                  provider.solicitudes.any(
+                    (s) => s.id == _solicitudSeleccionadaId,
+                  );
+
+              final idActivo = existeSeleccionada
+                  ? _solicitudSeleccionadaId
+                  : (provider.solicitudes.isNotEmpty
+                        ? provider.solicitudes.first.id
+                        : null);
+
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  SizedBox(
+                    width: 420,
+                    child: panelListado,
+                  ),
+                  const VerticalDivider(width: 1, thickness: 1),
+                  Expanded(
+                    child: _construirPanelDetalleLateral(idActivo),
+                  ),
+                ],
+              );
+            },
           );
         },
+      ),
+    );
+  }
+
+  Widget _construirPanelListado({
+    required SolicitudProvider provider,
+    required Usuario? usuario,
+    required bool esPantallaAncha,
+  }) {
+    return Padding(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        children: [
+          // ISSUE #40: Permitir desplazamiento
+          // de los filtros y avisos.
+          Flexible(
+            flex: 2,
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  _construirAvisos(provider),
+                  _construirBusqueda(provider),
+                  const SizedBox(height: 12),
+                  _construirFiltros(provider),
+                  const SizedBox(height: 16),
+                ],
+              ),
+            ),
+          ),
+
+          Expanded(
+            flex: 3,
+            child: _construirContenido(
+              provider,
+              usuario,
+              esPantallaAncha: esPantallaAncha,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _construirPanelDetalleLateral(int? solicitudId) {
+    if (solicitudId == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.article_outlined,
+                size: 56,
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Selecciona una solicitud',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+              const SizedBox(height: 6),
+              const Text(
+                'Elige un elemento del listado para consultar su detalle, evidencias e historial.',
+                textAlign: TextAlign.center,
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return KeyedSubtree(
+      key: ValueKey('detalle-lateral-$solicitudId'),
+      child: DetalleScreen(
+        solicitudIdInicial: solicitudId,
+        embebidoEnVistaDividida: true,
       ),
     );
   }
@@ -504,7 +628,11 @@ class _ListadoScreenState extends State<ListadoScreen> {
     );
   }
 
-  Widget _construirContenido(SolicitudProvider provider, Usuario? usuario) {
+  Widget _construirContenido(
+    SolicitudProvider provider,
+    Usuario? usuario, {
+    required bool esPantallaAncha,
+  }) {
     if (provider.cargandoSolicitudes && provider.solicitudes.isEmpty) {
       return const IndicadorCargaAnimado(mensaje: 'Cargando solicitudes...');
     }
@@ -557,7 +685,12 @@ class _ListadoScreenState extends State<ListadoScreen> {
 
           return AparicionEscalonada(
             index: index,
-            child: _construirTarjeta(solicitud, provider, usuario),
+            child: _construirTarjeta(
+              solicitud,
+              provider,
+              usuario,
+              esPantallaAncha: esPantallaAncha,
+            ),
           );
         },
       ),
@@ -710,41 +843,127 @@ class _ListadoScreenState extends State<ListadoScreen> {
   }
 
   // ISSUE #41: Comprobar una cancelación incierta
-// sin repetir automáticamente la operación.
-Future<bool> _revisarCancelacionIncierta(
-  int solicitudId,
-  SolicitudProvider provider,
-) async {
-  if (!mounted || provider.escribiendo) {
-    return false;
-  }
-
-  if (!_verificarConexionEscritura()) {
-    return false;
-  }
-
-  try {
-    final solicitud =
-        await provider.consultarCancelacionIncierta(
-      solicitudId,
-    );
-
-    if (!mounted) return false;
-
-    final usuario = context.read<AuthProvider>().usuario;
-
-    if (usuario == null ||
-        usuario.rol != RolUsuario.usuario ||
-        solicitud.usuarioId != usuario.id) {
-      _mostrarAvisoEscritura(
-        'No tienes permiso para realizar esta operación.',
-      );
-
+  // sin repetir automáticamente la operación.
+  Future<bool> _revisarCancelacionIncierta(
+    int solicitudId,
+    SolicitudProvider provider,
+  ) async {
+    if (!mounted || provider.escribiendo) {
       return false;
     }
 
-    // CASO 1: La cancelación ya está registrada.
-    if (solicitud.cancelada) {
+    if (!_verificarConexionEscritura()) {
+      return false;
+    }
+
+    try {
+      final solicitud = await provider.consultarCancelacionIncierta(
+        solicitudId,
+      );
+
+      if (!mounted) return false;
+
+      final usuario = context.read<AuthProvider>().usuario;
+
+      if (usuario == null ||
+          usuario.rol != RolUsuario.usuario ||
+          solicitud.usuarioId != usuario.id) {
+        _mostrarAvisoEscritura(
+          'No tienes permiso para realizar esta operación.',
+        );
+
+        return false;
+      }
+
+      // CASO 1: La cancelación ya está registrada.
+      if (solicitud.cancelada) {
+        final resuelta = provider.resolverCancelacionIncierta(
+          solicitudId,
+          confirmadoPorUsuario: true,
+        );
+
+        if (!resuelta) {
+          _mostrarAvisoEscritura(
+            'No se pudo completar la comprobación. '
+            'Intenta nuevamente.',
+          );
+
+          return false;
+        }
+
+        await provider.reintentarListado();
+
+        if (!mounted) return false;
+
+        _mostrarAvisoEscritura(
+          'El servidor confirmó que la solicitud está '
+          'cancelada. No se realizó otro envío.',
+        );
+
+        return true;
+      }
+
+      // CASO 2: La solicitud cambió de estado.
+      if (solicitud.estado != EstadoSolicitud.solicitada) {
+        provider.resolverCancelacionIncierta(
+          solicitudId,
+          confirmadoPorUsuario: true,
+        );
+
+        await provider.reintentarListado();
+
+        if (!mounted) return false;
+
+        _mostrarAvisoEscritura(
+          'La solicitud cambió de estado y ya no '
+          'puede cancelarse.',
+        );
+
+        return false;
+      }
+
+      // CASO 3: La solicitud continúa activa.
+      final autorizado = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Comprobar cancelación'),
+          content: Text(
+            'La solicitud #$solicitudId continúa activa '
+            'según la consulta al servidor.\n\n'
+            'Esto no garantiza que el envío anterior '
+            'haya terminado.\n\n'
+            '¿Deseas autorizar un nuevo intento de '
+            'cancelación?',
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Volver'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Autorizar reintento'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted || autorizado != true) {
+        return false;
+      }
+
+      if (!_verificarConexionEscritura()) {
+        return false;
+      }
+
+      final usuarioActual = context.read<AuthProvider>().usuario;
+
+      if (usuarioActual == null ||
+          usuarioActual.id != solicitud.usuarioId ||
+          usuarioActual.rol != RolUsuario.usuario) {
+        return false;
+      }
+
       final resuelta = provider.resolverCancelacionIncierta(
         solicitudId,
         confirmadoPorUsuario: true,
@@ -752,8 +971,8 @@ Future<bool> _revisarCancelacionIncierta(
 
       if (!resuelta) {
         _mostrarAvisoEscritura(
-          'No se pudo completar la comprobación. '
-          'Intenta nuevamente.',
+          'No se pudo autorizar el reintento. '
+          'Comprueba nuevamente la conexión.',
         );
 
         return false;
@@ -764,120 +983,30 @@ Future<bool> _revisarCancelacionIncierta(
       if (!mounted) return false;
 
       _mostrarAvisoEscritura(
-        'El servidor confirmó que la solicitud está '
-        'cancelada. No se realizó otro envío.',
+        'Se autorizó un nuevo intento. '
+        'Selecciona nuevamente Cancelar solicitud '
+        'para realizar la operación.',
       );
 
-      return true;
-    }
+      // No ejecutar otro PATCH automáticamente.
+      return false;
+    } on ApiException catch (error) {
+      if (!mounted) return false;
 
-    // CASO 2: La solicitud cambió de estado.
-    if (solicitud.estado != EstadoSolicitud.solicitada) {
-      provider.resolverCancelacionIncierta(
-        solicitudId,
-        confirmadoPorUsuario: true,
-      );
+      _mostrarAvisoEscritura(error.message);
 
-      await provider.reintentarListado();
-
+      return false;
+    } catch (_) {
       if (!mounted) return false;
 
       _mostrarAvisoEscritura(
-        'La solicitud cambió de estado y ya no '
-        'puede cancelarse.',
+        'No se pudo comprobar la cancelación '
+        'con el servidor.',
       );
 
       return false;
     }
-
-    // CASO 3: La solicitud continúa activa.
-    final autorizado = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('Comprobar cancelación'),
-        content: Text(
-          'La solicitud #$solicitudId continúa activa '
-          'según la consulta al servidor.\n\n'
-          'Esto no garantiza que el envío anterior '
-          'haya terminado.\n\n'
-          '¿Deseas autorizar un nuevo intento de '
-          'cancelación?',
-        ),
-        actions: [
-          TextButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, false),
-            child: const Text('Volver'),
-          ),
-          FilledButton(
-            onPressed: () =>
-                Navigator.pop(dialogContext, true),
-            child: const Text('Autorizar reintento'),
-          ),
-        ],
-      ),
-    );
-
-    if (!mounted || autorizado != true) {
-      return false;
-    }
-
-    if (!_verificarConexionEscritura()) {
-      return false;
-    }
-
-    final usuarioActual =
-        context.read<AuthProvider>().usuario;
-
-    if (usuarioActual == null ||
-        usuarioActual.id != solicitud.usuarioId ||
-        usuarioActual.rol != RolUsuario.usuario) {
-      return false;
-    }
-
-    final resuelta = provider.resolverCancelacionIncierta(
-      solicitudId,
-      confirmadoPorUsuario: true,
-    );
-
-    if (!resuelta) {
-      _mostrarAvisoEscritura(
-        'No se pudo autorizar el reintento. '
-        'Comprueba nuevamente la conexión.',
-      );
-
-      return false;
-    }
-
-    await provider.reintentarListado();
-
-    if (!mounted) return false;
-
-    _mostrarAvisoEscritura(
-      'Se autorizó un nuevo intento. '
-      'Selecciona nuevamente Cancelar solicitud '
-      'para realizar la operación.',
-    );
-
-    // No ejecutar otro PATCH automáticamente.
-    return false;
-  } on ApiException catch (error) {
-    if (!mounted) return false;
-
-    _mostrarAvisoEscritura(error.message);
-
-    return false;
-  } catch (_) {
-    if (!mounted) return false;
-
-    _mostrarAvisoEscritura(
-      'No se pudo comprobar la cancelación '
-      'con el servidor.',
-    );
-
-    return false;
   }
-}
 
   // ISSUE #41: Proteger la cancelación desde las tarjetas.
   Future<bool> _confirmarCancelacionTarjeta(
@@ -999,8 +1128,9 @@ Future<bool> _revisarCancelacionIncierta(
   Future<void> _mostrarAccionesSolicitud(
     Solicitud solicitud,
     SolicitudProvider provider,
-    Usuario? usuario,
-  ) async {
+    Usuario? usuario, {
+    required bool esPantallaAncha,
+  }) async {
     final puedeCancelar = _puedeCancelarSolicitud(solicitud, usuario, provider);
 
     final accion = await showModalBottomSheet<String>(
@@ -1037,11 +1167,7 @@ Future<bool> _revisarCancelacionIncierta(
 
     switch (accion) {
       case 'detalle':
-        Navigator.pushNamed(
-          context,
-          AppRoutes.detalle,
-          arguments: solicitud.id,
-        );
+        _abrirDetalle(solicitud.id, esPantallaAncha: esPantallaAncha);
         break;
       case 'editar':
         _abrirFormulario(solicitud);
@@ -1063,16 +1189,17 @@ Future<bool> _revisarCancelacionIncierta(
   Widget _construirTarjeta(
     Solicitud solicitud,
     SolicitudProvider provider,
-    Usuario? usuario,
-  ) {
+    Usuario? usuario, {
+    required bool esPantallaAncha,
+  }) {
     final puedeEditar = puedeEditarSolicitud(solicitud, usuario);
     final puedeCancelar = _puedeCancelarSolicitud(solicitud, usuario, provider);
+    final estaSeleccionada =
+        esPantallaAncha && _solicitudSeleccionadaId == solicitud.id;
 
-    final cancelacionIncierta =
-    provider.cancelacionIncierta(solicitud.id);
+    final cancelacionIncierta = provider.cancelacionIncierta(solicitud.id);
 
-    final conectividad =
-    context.watch<ConectividadService?>();
+    final conectividad = context.watch<ConectividadService?>();
 
     final esWebOEscritorio =
         kIsWeb ||
@@ -1087,6 +1214,8 @@ Future<bool> _revisarCancelacionIncierta(
     final nombreCategoria = categoria.isNotEmpty
         ? categoria.first.nombre
         : 'Categoría #${solicitud.categoriaId}';
+
+    final colores = Theme.of(context).colorScheme;
 
     return Dismissible(
       key: ValueKey('solicitud-${solicitud.id}'),
@@ -1126,18 +1255,23 @@ Future<bool> _revisarCancelacionIncierta(
         ),
       ),
       child: Card(
-        elevation: 1,
+        elevation: estaSeleccionada ? 2 : 1,
         clipBehavior: Clip.antiAlias,
+        color: estaSeleccionada ? colores.primaryContainer.withAlpha(65) : null,
+        shape: estaSeleccionada
+            ? RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(12),
+                side: BorderSide(color: colores.primary, width: 1.5),
+              )
+            : null,
         child: InkWell(
-          onLongPress: () =>
-              _mostrarAccionesSolicitud(solicitud, provider, usuario),
-          onTap: () {
-            Navigator.pushNamed(
-              context,
-              AppRoutes.detalle,
-              arguments: solicitud.id,
-            );
-          },
+          onLongPress: () => _mostrarAccionesSolicitud(
+            solicitud,
+            provider,
+            usuario,
+            esPantallaAncha: esPantallaAncha,
+          ),
+          onTap: () => _abrirDetalle(solicitud.id, esPantallaAncha: esPantallaAncha),
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(
@@ -1294,13 +1428,10 @@ Future<bool> _revisarCancelacionIncierta(
                           label: const Text('Editar'),
                         ),
                       TextButton.icon(
-                        onPressed: () {
-                          Navigator.pushNamed(
-                            context,
-                            AppRoutes.detalle,
-                            arguments: solicitud.id,
-                          );
-                        },
+                        onPressed: () => _abrirDetalle(
+                          solicitud.id,
+                          esPantallaAncha: esPantallaAncha,
+                        ),
                         icon: const Icon(Icons.visibility_outlined),
                         label: const Text('Ver detalle'),
                       ),
@@ -1312,10 +1443,9 @@ Future<bool> _revisarCancelacionIncierta(
                           onSelected: (accion) async {
                             switch (accion) {
                               case 'detalle':
-                                Navigator.pushNamed(
-                                  context,
-                                  AppRoutes.detalle,
-                                  arguments: solicitud.id,
+                                _abrirDetalle(
+                                  solicitud.id,
+                                  esPantallaAncha: esPantallaAncha,
                                 );
                                 break;
 

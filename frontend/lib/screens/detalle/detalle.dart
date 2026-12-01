@@ -1,11 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../widgets/indicadores_animados.dart';
+import '../../../widgets/barra_progreso.dart';
+import '../../../widgets/indicadores_animados.dart';
 
-import '../../models/evidencia.dart';
-import '../../models/enums.dart';
-import '../../providers/auth_provider.dart';
-import '../../providers/solicitud_provider.dart';
+import '../../../models/evidencia.dart';
+import '../../../models/enums.dart';
+import '../../../providers/auth_provider.dart';
+import '../../../providers/solicitud_provider.dart';
 
 class DetalleScreen extends StatefulWidget {
   const DetalleScreen({super.key});
@@ -21,8 +22,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
   // ISSUE #40: Evitar mostrar información de una
   // solicitud anterior antes de iniciar la consulta.
   bool _consultaIniciada = false;
-
-  Future<Map<String, String>>? _headersEvidencia;
 
   @override
   void didChangeDependencies() {
@@ -55,7 +54,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
     setState(() {
       _consultaIniciada = true;
-      _headersEvidencia = null;
     });
 
     await Future.wait([
@@ -69,10 +67,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
     final id = _solicitudId;
 
     if (!mounted || id == null) return;
-
-    setState(() {
-      _headersEvidencia = null;
-    });
 
     await provider.cargarEvidencias(id);
   }
@@ -104,6 +98,19 @@ class _DetalleScreenState extends State<DetalleScreen> {
     final minuto = local.minute.toString().padLeft(2, '0');
 
     return '$dia/$mes/$anio $hora:$minuto';
+  }
+
+  double _progresoEstado(EstadoSolicitud estado) {
+    switch (estado) {
+      case EstadoSolicitud.solicitada:
+        return 0.25;
+      case EstadoSolicitud.aceptada:
+        return 0.50;
+      case EstadoSolicitud.enRecoleccion:
+        return 0.75;
+      case EstadoSolicitud.finalizada:
+        return 1.0;
+    }
   }
 
   Color _colorEstado(EstadoSolicitud estado) {
@@ -404,6 +411,54 @@ class _DetalleScreenState extends State<DetalleScreen> {
     );
   }
 
+  void _abrirEvidenciaAmpliada({
+    required Evidencia evidencia,
+    required String url,
+    required Map<String, String> headers,
+  }) {
+    final heroTag = 'evidencia_${evidencia.id}';
+
+    Navigator.of(context).push(
+      PageRouteBuilder(
+        opaque: false,
+        barrierColor: Colors.black87,
+        pageBuilder: (context, animation, secondaryAnimation) {
+          return Scaffold(
+            backgroundColor: Colors.transparent,
+            appBar: AppBar(
+              backgroundColor: Colors.black54,
+              foregroundColor: Colors.white,
+              title: Text('Evidencia #${evidencia.id}'),
+            ),
+            body: GestureDetector(
+              onTap: () => Navigator.of(context).pop(),
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Hero(
+                    tag: heroTag,
+                    child: InteractiveViewer(
+                      minScale: 1.0,
+                      maxScale: 4.0,
+                      child: Image.network(
+                        url,
+                        headers: headers,
+                        fit: BoxFit.contain,
+                        errorBuilder: (context, error, stackTrace) {
+                          return _imagenNoDisponible(sinConexion: false);
+                        },
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+
   // ISSUE #40: Mostrar metadatos de una evidencia
   // independientemente de su archivo de imagen.
   Widget _construirTarjetaEvidencia(Evidencia evidencia, Widget imagen) {
@@ -491,12 +546,8 @@ class _DetalleScreenState extends State<DetalleScreen> {
   }
 
   Widget _construirImagenesEnLinea(SolicitudProvider provider) {
-    // ISSUE #40: Evitar crear un Future nuevo
-    // cada vez que se reconstruye la pantalla.
-    _headersEvidencia ??= provider.obtenerHeadersEvidencia();
-
-    return FutureBuilder<Map<String, String>>(
-      future: _headersEvidencia,
+    return FutureBuilder(
+      future: provider.obtenerHeadersEvidencia(),
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.waiting) {
           return const Padding(
@@ -521,18 +572,29 @@ class _DetalleScreenState extends State<DetalleScreen> {
           runSpacing: 12,
           children: provider.evidencias.map((Evidencia evidencia) {
             final url = provider.obtenerUrlEvidencia(evidencia);
+            final heroTag = 'evidencia_${evidencia.id}';
 
             return _construirTarjetaEvidencia(
               evidencia,
-              Image.network(
-                url,
-                headers: headers,
-                width: 220,
-                height: 160,
-                fit: BoxFit.cover,
-                errorBuilder: (context, error, stackTrace) {
-                  return _imagenNoDisponible(sinConexion: false);
-                },
+              GestureDetector(
+                onTap: () => _abrirEvidenciaAmpliada(
+                  evidencia: evidencia,
+                  url: url,
+                  headers: headers,
+                ),
+                child: Hero(
+                  tag: heroTag,
+                  child: Image.network(
+                    url,
+                    headers: headers,
+                    width: 220,
+                    height: 160,
+                    fit: BoxFit.cover,
+                    errorBuilder: (context, error, stackTrace) {
+                      return _imagenNoDisponible(sinConexion: false);
+                    },
+                  ),
+                ),
               ),
             );
           }).toList(),
@@ -721,7 +783,10 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
     return Scaffold(
       appBar: AppBar(
-        title: Text('Solicitud #$_solicitudId'),
+        title: Text(
+          'Solicitud #$_solicitudId',
+          overflow: TextOverflow.ellipsis,
+        ),
         actions: [
           // ISSUE #40: Actualización manual del detalle.
           Consumer<SolicitudProvider>(
@@ -734,8 +799,13 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
               return IconButton(
                 tooltip: 'Actualizar',
+                padding: EdgeInsets.zero,
+                constraints: const BoxConstraints.tightFor(
+                  width: 40,
+                  height: 40,
+                ),
                 onPressed: cargando ? null : () => _actualizarDetalle(provider),
-                icon: const Icon(Icons.refresh),
+                icon: const Icon(Icons.refresh, size: 22),
               );
             },
           ),
@@ -841,6 +911,16 @@ class _DetalleScreenState extends State<DetalleScreen> {
                                       : colorEstado,
                                 ),
                               ],
+                            ),
+
+                            const SizedBox(height: 16),
+
+                            BarraProgresoFlujo(
+                              progreso: _progresoEstado(solicitud.estado),
+                              etiquetaEstado: solicitud.cancelada
+                                  ? 'Flujo cancelado (${solicitud.estado.etiquetaVisible})'
+                                  : 'Flujo: ${solicitud.estado.etiquetaVisible}',
+                              cancelada: solicitud.cancelada,
                             ),
 
                             const Divider(height: 28),

@@ -12,7 +12,14 @@ import '../../services/conectividad_service.dart';
 import '../../services/api_service.dart';
 
 class DetalleScreen extends StatefulWidget {
-  const DetalleScreen({super.key});
+  const DetalleScreen({
+    super.key,
+    this.solicitudIdInicial,
+    this.embebidoEnVistaDividida = false,
+  });
+
+  final int? solicitudIdInicial;
+  final bool embebidoEnVistaDividida;
 
   @override
   State<DetalleScreen> createState() => _DetalleScreenState();
@@ -28,7 +35,43 @@ class _DetalleScreenState extends State<DetalleScreen> {
   // ISSUE #41: Evitar comprobaciones simultáneas.
   bool _revisandoCancelacion = false;
 
-  Future<Map<String, String>>? _headersEvidencia;
+  @override
+  void initState() {
+    super.initState();
+
+    if (widget.solicitudIdInicial != null && widget.solicitudIdInicial! > 0) {
+      _solicitudId = widget.solicitudIdInicial;
+      _iniciado = true;
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+
+        final provider = context.read<SolicitudProvider>();
+        _actualizarDetalle(provider);
+      });
+    }
+  }
+
+  @override
+  void didUpdateWidget(covariant DetalleScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+
+    if (oldWidget.solicitudIdInicial != widget.solicitudIdInicial &&
+        widget.solicitudIdInicial != null &&
+        widget.solicitudIdInicial! > 0) {
+      setState(() {
+        _solicitudId = widget.solicitudIdInicial;
+        _consultaIniciada = false;
+      });
+
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+
+        final provider = context.read<SolicitudProvider>();
+        _actualizarDetalle(provider);
+      });
+    }
+  }
 
   @override
   void didChangeDependencies() {
@@ -120,7 +163,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
     }
   }
 
-
   Future<void> _abrirMapa(double latitud, double longitud) async {
     final uri = Uri.https(
       'www.google.com',
@@ -154,7 +196,6 @@ class _DetalleScreenState extends State<DetalleScreen> {
       );
     }
   }
-
 
   Color _colorEstado(EstadoSolicitud estado) {
     switch (estado) {
@@ -1129,13 +1170,288 @@ class _DetalleScreenState extends State<DetalleScreen> {
                 ),
               ],
 
-              const SizedBox(height: 12),
+              if (!widget.embebidoEnVistaDividida) ...[
+                const SizedBox(height: 12),
 
-              OutlinedButton.icon(
-                onPressed: () => Navigator.pop(context),
-                icon: const Icon(Icons.arrow_back),
-                label: const Text('Volver al listado'),
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Volver al listado'),
+                ),
+              ],
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _construirCuerpoDetalle(SolicitudProvider provider) {
+    final usuario = context.watch<AuthProvider>().usuario;
+
+    if (usuario == null) {
+      return const Center(
+        child: Text('Inicia sesión para consultar la solicitud.'),
+      );
+    }
+
+    if (!_consultaIniciada || provider.cargandoDetalle) {
+      return const IndicadorCargaAnimado(mensaje: 'Cargando detalle...');
+    }
+
+    if (provider.errorDetalle != null) {
+      return _construirErrorDetalle(provider);
+    }
+
+    final solicitud = provider.solicitudSeleccionada;
+
+    if (solicitud == null || solicitud.id != _solicitudId) {
+      return const Center(child: Text('No se encontró la solicitud.'));
+    }
+
+    // Mantener las restricciones de propiedad
+    // y estado para cancelar una solicitud.
+    final puedeCancelar =
+        usuario.rol == RolUsuario.usuario &&
+        solicitud.usuarioId == usuario.id &&
+        solicitud.estado == EstadoSolicitud.solicitada &&
+        !solicitud.cancelada;
+
+    final colorEstado = _colorEstado(solicitud.estado);
+
+    return Center(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 850),
+        child: RefreshIndicator(
+          // ISSUE #40: Actualizar mediante
+          // desplazamiento hacia abajo.
+          onRefresh: () => _actualizarDetalle(provider),
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(20),
+            children: [
+              // ISSUE #41: Mostrar operaciones sin confirmar.
+              if (usuario.rol == RolUsuario.usuario &&
+                  solicitud.usuarioId == usuario.id)
+                _construirAvisoCancelacionIncierta(provider),
+
+              // ISSUE #40: Aviso del detalle.
+              _construirAvisoSinConexion(
+                recurso: 'Detalle de solicitud',
+                estado: provider.estadoDetalle,
+                cargando: provider.cargandoDetalle,
+                reintentar: () => _actualizarDetalle(provider),
               ),
+
+              // ISSUE #40: Aviso de categorías.
+              _construirAvisoSinConexion(
+                recurso: 'Categorías',
+                estado: provider.estadoCategorias,
+                cargando: provider.cargandoCategorias,
+                reintentar: provider.cargarCategorias,
+              ),
+
+              if (provider.errorCategorias != null &&
+                  !provider.estadoCategorias.sinConexion)
+                _construirError(
+                  mensaje:
+                      'No se pudieron cargar las categorías: '
+                      '${provider.errorCategorias}',
+                  reintentar: provider.cargarCategorias,
+                  cargando: provider.cargandoCategorias,
+                ),
+
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(
+                        spacing: 12,
+                        runSpacing: 8,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            'Información general',
+                            style: TextStyle(
+                              fontSize: 20,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+
+                          Chip(
+                            label: Text(
+                              solicitud.cancelada
+                                  ? 'Cancelada'
+                                  : solicitud.estado.etiquetaVisible,
+                              style: const TextStyle(color: Colors.white),
+                            ),
+                            backgroundColor: solicitud.cancelada
+                                ? Colors.red
+                                : colorEstado,
+                          ),
+                        ],
+                      ),
+
+                      const SizedBox(height: 16),
+
+                      BarraProgresoFlujo(
+                        progreso: _progresoEstado(solicitud.estado),
+                        etiquetaEstado: solicitud.cancelada
+                            ? 'Flujo cancelado (${solicitud.estado.etiquetaVisible})'
+                            : 'Flujo: ${solicitud.estado.etiquetaVisible}',
+                        cancelada: solicitud.cancelada,
+                      ),
+
+                      const Divider(height: 28),
+
+                      _dato(
+                        'Número de solicitud',
+                        '#${solicitud.id}',
+                        icono: Icons.confirmation_number_outlined,
+                      ),
+
+                      _dato(
+                        'Categoría',
+                        _nombreCategoria(provider, solicitud.categoriaId),
+                        icono: Icons.category_outlined,
+                      ),
+
+                      _dato(
+                        'Descripción',
+                        solicitud.descripcion,
+                        icono: Icons.description_outlined,
+                      ),
+
+                      _dato(
+                        'Dirección',
+                        solicitud.direccion,
+                        icono: Icons.location_on_outlined,
+                      ),
+
+                      _dato(
+                        'Coordenadas',
+                        '${solicitud.latitud}, ${solicitud.longitud}',
+                        icono: Icons.my_location,
+                      ),
+
+                      Align(
+                        alignment: Alignment.centerLeft,
+                        child: TextButton.icon(
+                          onPressed: () => _abrirMapa(
+                            solicitud.latitud,
+                            solicitud.longitud,
+                          ),
+                          icon: const Icon(Icons.map_outlined),
+                          label: const Text('Ver en el mapa'),
+                        ),
+                      ),
+
+                      _dato(
+                        'Fecha de creación',
+                        _formatearFecha(solicitud.fechaCreacion),
+                        icono: Icons.calendar_today_outlined,
+                      ),
+
+                      _dato(
+                        'Cantidad recolectada',
+                        solicitud.cantidadRecolectada == null
+                            ? 'Sin registrar'
+                            : '${solicitud.cantidadRecolectada} kg',
+                        icono: Icons.scale_outlined,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Evidencias',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+
+                      const Divider(height: 28),
+
+                      _construirEvidencias(provider),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              Card(
+                child: Padding(
+                  padding: const EdgeInsets.all(20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        'Historial de movimientos',
+                        style: TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+
+                      const Divider(height: 28),
+
+                      _construirHistorial(provider),
+                    ],
+                  ),
+                ),
+              ),
+
+              const SizedBox(height: 20),
+
+              if (puedeCancelar && !provider.cancelacionIncierta(solicitud.id))
+                SizedBox(
+                  height: 48,
+                  child: ElevatedButton.icon(
+                    onPressed:
+                        provider.cancelando ||
+                            provider.escribiendo ||
+                            _revisandoCancelacion
+                        ? null
+                        : () => _confirmarCancelacion(context, provider),
+                    icon: provider.cancelando
+                        ? const IndicadorCargaAnimado(compacto: true)
+                        : const Icon(Icons.cancel_outlined),
+                    label: Text(
+                      provider.cancelando
+                          ? 'Cancelando...'
+                          : 'Cancelar solicitud',
+                    ),
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: Colors.red,
+                      foregroundColor: Colors.white,
+                    ),
+                  ),
+                ),
+
+              if (!widget.embebidoEnVistaDividida) ...[
+                const SizedBox(height: 12),
+
+                OutlinedButton.icon(
+                  onPressed: () => Navigator.pop(context),
+                  icon: const Icon(Icons.arrow_back),
+                  label: const Text('Volver al listado'),
+                ),
+              ],
+
+              const SizedBox(height: 20),
             ],
           ),
         ),
@@ -1146,6 +1462,12 @@ class _DetalleScreenState extends State<DetalleScreen> {
   @override
   Widget build(BuildContext context) {
     if (_solicitudId == null) {
+      if (widget.embebidoEnVistaDividida) {
+        return const Center(
+          child: Text('No se recibió un ID de solicitud válido.'),
+        );
+      }
+
       return Scaffold(
         appBar: AppBar(title: const Text('Detalle de solicitud')),
         body: const Center(
@@ -1154,7 +1476,59 @@ class _DetalleScreenState extends State<DetalleScreen> {
       );
     }
 
-    final usuario = context.watch<AuthProvider>().usuario;
+    if (widget.embebidoEnVistaDividida) {
+      return Consumer<SolicitudProvider>(
+        builder: (context, provider, child) {
+          return Column(
+            children: [
+              Material(
+                elevation: 1,
+                color: Theme.of(context).colorScheme.surface,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Solicitud #$_solicitudId',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(
+                            fontSize: 18,
+                            fontWeight: FontWeight.bold,
+                          ),
+                        ),
+                      ),
+                      IconButton(
+                        tooltip: 'Actualizar',
+                        padding: EdgeInsets.zero,
+                        constraints: const BoxConstraints.tightFor(
+                          width: 40,
+                          height: 40,
+                        ),
+                        visualDensity: VisualDensity.compact,
+                        onPressed:
+                            provider.cargandoDetalle ||
+                                provider.cargandoEvidencias ||
+                                provider.cargandoHistorial ||
+                                provider.cargandoCategorias
+                            ? null
+                            : () => _actualizarDetalle(provider),
+                        icon: const Icon(Icons.refresh, size: 22),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              Expanded(child: _construirCuerpoDetalle(provider)),
+            ],
+          );
+        },
+      );
+    }
 
     return Scaffold(
       appBar: AppBar(
@@ -1187,277 +1561,7 @@ class _DetalleScreenState extends State<DetalleScreen> {
         ],
       ),
       body: Consumer<SolicitudProvider>(
-        builder: (context, provider, child) {
-          if (usuario == null) {
-            return const Center(
-              child: Text('Inicia sesión para consultar la solicitud.'),
-            );
-          }
-
-          if (!_consultaIniciada || provider.cargandoDetalle) {
-            return const IndicadorCargaAnimado(mensaje: 'Cargando detalle...');
-          }
-
-          if (provider.errorDetalle != null) {
-            return _construirErrorDetalle(provider);
-          }
-
-          final solicitud = provider.solicitudSeleccionada;
-
-          if (solicitud == null || solicitud.id != _solicitudId) {
-            return const Center(child: Text('No se encontró la solicitud.'));
-          }
-
-          // Mantener las restricciones de propiedad
-          // y estado para cancelar una solicitud.
-          final puedeCancelar =
-              usuario.rol == RolUsuario.usuario &&
-              solicitud.usuarioId == usuario.id &&
-              solicitud.estado == EstadoSolicitud.solicitada &&
-              !solicitud.cancelada;
-
-          final colorEstado = _colorEstado(solicitud.estado);
-
-          return Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 850),
-              child: RefreshIndicator(
-                // ISSUE #40: Actualizar mediante
-                // desplazamiento hacia abajo.
-                onRefresh: () => _actualizarDetalle(provider),
-                child: ListView(
-                  physics: const AlwaysScrollableScrollPhysics(),
-                  padding: const EdgeInsets.all(20),
-                  children: [
-                    // ISSUE #41: Mostrar operaciones sin confirmar.
-                    if (usuario.rol == RolUsuario.usuario &&
-                        solicitud.usuarioId == usuario.id)
-                      _construirAvisoCancelacionIncierta(provider),
-
-                    // ISSUE #40: Aviso del detalle.
-                    _construirAvisoSinConexion(
-                      recurso: 'Detalle de solicitud',
-                      estado: provider.estadoDetalle,
-                      cargando: provider.cargandoDetalle,
-                      reintentar: () => _actualizarDetalle(provider),
-                    ),
-
-                    // ISSUE #40: Aviso de categorías.
-                    _construirAvisoSinConexion(
-                      recurso: 'Categorías',
-                      estado: provider.estadoCategorias,
-                      cargando: provider.cargandoCategorias,
-                      reintentar: provider.cargarCategorias,
-                    ),
-
-                    if (provider.errorCategorias != null &&
-                        !provider.estadoCategorias.sinConexion)
-                      _construirError(
-                        mensaje:
-                            'No se pudieron cargar las categorías: '
-                            '${provider.errorCategorias}',
-                        reintentar: provider.cargarCategorias,
-                        cargando: provider.cargandoCategorias,
-                      ),
-
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Wrap(
-                              spacing: 12,
-                              runSpacing: 8,
-                              crossAxisAlignment: WrapCrossAlignment.center,
-                              children: [
-                                const Text(
-                                  'Información general',
-                                  style: TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                ),
-
-                                Chip(
-                                  label: Text(
-                                    solicitud.cancelada
-                                        ? 'Cancelada'
-                                        : solicitud.estado.etiquetaVisible,
-                                    style: const TextStyle(color: Colors.white),
-                                  ),
-                                  backgroundColor: solicitud.cancelada
-                                      ? Colors.red
-                                      : colorEstado,
-                                ),
-                              ],
-                            ),
-
-                            const SizedBox(height: 16),
-
-                            BarraProgresoFlujo(
-                              progreso: _progresoEstado(solicitud.estado),
-                              etiquetaEstado: solicitud.cancelada
-                                  ? 'Flujo cancelado (${solicitud.estado.etiquetaVisible})'
-                                  : 'Flujo: ${solicitud.estado.etiquetaVisible}',
-                              cancelada: solicitud.cancelada,
-                            ),
-
-                            const Divider(height: 28),
-
-                            _dato(
-                              'Número de solicitud',
-                              '#${solicitud.id}',
-                              icono: Icons.confirmation_number_outlined,
-                            ),
-
-                            _dato(
-                              'Categoría',
-                              _nombreCategoria(provider, solicitud.categoriaId),
-                              icono: Icons.category_outlined,
-                            ),
-
-                            _dato(
-                              'Descripción',
-                              solicitud.descripcion,
-                              icono: Icons.description_outlined,
-                            ),
-
-                            _dato(
-                              'Dirección',
-                              solicitud.direccion,
-                              icono: Icons.location_on_outlined,
-                            ),
-
-
-                            _dato(
-                              'Coordenadas',
-                              '${solicitud.latitud}, ${solicitud.longitud}',
-                              icono: Icons.my_location,
-                            ),
-
-                            Align(
-                              alignment: Alignment.centerLeft,
-                              child: TextButton.icon(
-                                onPressed: () => _abrirMapa(
-                                  solicitud.latitud,
-                                  solicitud.longitud,
-                                ),
-                                icon: const Icon(Icons.map_outlined),
-                                label: const Text('Ver en el mapa'),
-                              ),
-                            ),
-
-
-                            _dato(
-                              'Fecha de creación',
-                              _formatearFecha(solicitud.fechaCreacion),
-                              icono: Icons.calendar_today_outlined,
-                            ),
-
-                            _dato(
-                              'Cantidad recolectada',
-                              solicitud.cantidadRecolectada == null
-                                  ? 'Sin registrar'
-                                  : '${solicitud.cantidadRecolectada} kg',
-                              icono: Icons.scale_outlined,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Evidencias',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-
-                            const Divider(height: 28),
-
-                            _construirEvidencias(provider),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(20),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Historial de movimientos',
-                              style: TextStyle(
-                                fontSize: 20,
-                                fontWeight: FontWeight.bold,
-                              ),
-                            ),
-
-                            const Divider(height: 28),
-
-                            _construirHistorial(provider),
-                          ],
-                        ),
-                      ),
-                    ),
-
-                    const SizedBox(height: 20),
-
-                    if (puedeCancelar &&
-                        !provider.cancelacionIncierta(solicitud.id))
-                      SizedBox(
-                        height: 48,
-                        child: ElevatedButton.icon(
-                          onPressed:
-                              provider.cancelando ||
-                                  provider.escribiendo ||
-                                  _revisandoCancelacion
-                              ? null
-                              : () => _confirmarCancelacion(context, provider),
-                          icon: provider.cancelando
-                              ? const IndicadorCargaAnimado(compacto: true)
-                              : const Icon(Icons.cancel_outlined),
-                          label: Text(
-                            provider.cancelando
-                                ? 'Cancelando...'
-                                : 'Cancelar solicitud',
-                          ),
-                          style: ElevatedButton.styleFrom(
-                            backgroundColor: Colors.red,
-                            foregroundColor: Colors.white,
-                          ),
-                        ),
-                      ),
-
-                    const SizedBox(height: 12),
-
-                    OutlinedButton.icon(
-                      onPressed: () => Navigator.pop(context),
-                      icon: const Icon(Icons.arrow_back),
-                      label: const Text('Volver al listado'),
-                    ),
-
-                    const SizedBox(height: 20),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+        builder: (context, provider, child) => _construirCuerpoDetalle(provider),
       ),
     );
   }

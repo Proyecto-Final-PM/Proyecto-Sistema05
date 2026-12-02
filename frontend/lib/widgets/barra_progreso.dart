@@ -31,9 +31,10 @@ class _BarraProgresoFlujoState extends State<BarraProgresoFlujo>
       duration: const Duration(milliseconds: 350),
       value: objetivo,
     );
-    _animacionProgreso = Tween<double>(begin: objetivo, end: objetivo).animate(
-      CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-    );
+    _animacionProgreso = Tween<double>(
+      begin: objetivo,
+      end: objetivo,
+    ).animate(CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic));
   }
 
   @override
@@ -43,12 +44,10 @@ class _BarraProgresoFlujoState extends State<BarraProgresoFlujo>
     if (nuevoObjetivo != oldWidget.progreso.clamp(0.0, 1.0) ||
         widget.cancelada != oldWidget.cancelada) {
       final reducirAnimaciones = MediaQuery.disableAnimationsOf(context);
-      _animacionProgreso = Tween<double>(
-        begin: _controller.value,
-        end: nuevoObjetivo,
-      ).animate(
-        CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
-      );
+      _animacionProgreso =
+          Tween<double>(begin: _controller.value, end: nuevoObjetivo).animate(
+            CurvedAnimation(parent: _controller, curve: Curves.easeOutCubic),
+          );
       if (reducirAnimaciones) {
         _controller.value = nuevoObjetivo;
       } else {
@@ -83,10 +82,14 @@ class _BarraProgresoFlujoState extends State<BarraProgresoFlujo>
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(
-                  widget.etiquetaEstado ?? 'Progreso del flujo',
-                  style: tema.textTheme.bodyMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
+                Expanded(
+                  child: Text(
+                    widget.etiquetaEstado ?? 'Progreso del flujo',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: tema.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                    ),
                   ),
                 ),
                 Text(

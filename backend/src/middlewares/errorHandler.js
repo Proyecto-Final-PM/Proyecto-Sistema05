@@ -13,13 +13,17 @@ function rutaNoEncontrada(req, res) {
 function manejarErrores(err, req, res, next) {
 
     if (res.headersSent) {
-        return next(err);
+        registrarError('[API] Error después de iniciar la respuesta.');
+
+        return next(
+            new Error('Error durante el envío de la respuesta')
+        );
     }
 
-    // Error de JSON inválido.
-    if (err.type === 'entity.parse.failed') {
-        return res.status(400).json({
-            error: 'El cuerpo de la petición no es un JSON válido'
+    // Controlar peticiones JSON que superen el tamaño permitido.
+    if (err.type === 'entity.too.large') {
+        return res.status(413).json({
+            error: 'El cuerpo de la petición supera el tamaño máximo permitido'
         });
     }
 

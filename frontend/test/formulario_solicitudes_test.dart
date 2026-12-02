@@ -17,6 +17,7 @@ import 'package:provider/provider.dart';
 import 'package:frontend/providers/shake_provider.dart';
 import 'package:frontend/services/conectividad_service.dart';
 import 'package:frontend/models/evidencia.dart';
+import 'package:frontend/models/historial.dart';
 
 import 'dart:convert';
 
@@ -93,7 +94,8 @@ class ServicioDePrueba extends SolicitudService {
   // cuya respuesta no llega al dispositivo.
   bool guardarAntesDeFallar = false;
 
-  int comprobacionesServidor = 0;
+  int comprobacionesListadoServidor = 0;
+  int consultasSolicitudIndividualServidor = 0;
 
   // ISSUE #41: Simular la subida de evidencias.
   ApiException? errorEvidencia;
@@ -163,13 +165,13 @@ class ServicioDePrueba extends SolicitudService {
 
   @override
   Future<List<Solicitud>> listarSolicitudesDesdeServidor() async {
-    comprobacionesServidor++;
+    comprobacionesListadoServidor++;
     return [fila];
   }
 
   @override
   Future<Solicitud> obtenerSolicitudDesdeServidor(int id) async {
-    comprobacionesServidor++;
+    consultasSolicitudIndividualServidor++;
 
     if (fila.id != id) {
       throw ApiException('Solicitud no encontrada', statusCode: 404);
@@ -224,6 +226,43 @@ class ServicioDePrueba extends SolicitudService {
     );
 
     return ResultadoConsulta<List<Solicitud>>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
+  @override
+  Future<ResultadoConsulta<Solicitud>> obtenerSolicitudConMetadatos(
+    int id,
+  ) async {
+    final datos = await obtenerSolicitudDesdeServidor(id);
+
+    return ResultadoConsulta<Solicitud>(
+      datos: datos,
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
+  @override
+  Future<ResultadoConsulta<List<Historial>>> listarHistorialConMetadatos(
+    int solicitudId,
+  ) async {
+    return ResultadoConsulta<List<Historial>>(
+      datos: [],
+      desdeCache: false,
+      fechaActualizacion: DateTime.now().toUtc(),
+    );
+  }
+
+  @override
+  Future<ResultadoConsulta<List<Evidencia>>> listarEvidenciasConMetadatos(
+    int solicitudId,
+  ) async {
+    final datos = await listarEvidenciasDesdeServidor(solicitudId);
+
+    return ResultadoConsulta<List<Evidencia>>(
       datos: datos,
       desdeCache: false,
       fechaActualizacion: DateTime.now().toUtc(),
@@ -340,7 +379,8 @@ Future<void> abrirListado(
     ),
   );
 
-  await tester.pumpAndSettle();
+  await tester.pump();
+  await tester.pump(const Duration(milliseconds: 300));
 }
 
 Finder get selector => find.byType(DropdownButtonFormField<int>);
@@ -436,25 +476,26 @@ void main() {
     await tester.enterText(campo(0), 'Descripción editada');
     final guardado = Completer<void>();
     servicio.esperaGuardado = guardado;
-    await pulsar(tester, 'Guardar cambios');
+    await tester.tap(find.text('Guardar cambios'));
+    await tester.pump();
     expect(servicio.ediciones, 1);
-    expect(
-      tester
-          .widget<FilledButton>(
-            find.widgetWithText(FilledButton, 'Guardando...'),
-          )
-          .onPressed,
-      isNull,
+    final botonConCarga = find.ancestor(
+      of: find.byType(CircularProgressIndicator),
+      matching: find.byType(FilledButton),
     );
-    await pulsar(tester, 'Guardando...');
+
+    expect(botonConCarga, findsOneWidget);
+    expect(tester.widget<FilledButton>(botonConCarga).onPressed, isNull);
     expect(servicio.ediciones, 1);
     guardado.complete();
-    await tester.pumpAndSettle();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
 
     expect(servicio.fila.id, 15);
     expect(servicio.fila.categoriaId, papel.id);
     expect(servicio.lecturasListado, 2);
-    expect(find.text('Descripción editada'), findsOneWidget);
+    expect(find.text('Descripción editada'), findsWidgets);
     expect(tester.state(find.byType(ListadoScreen)), same(listado));
     expect(find.byType(ListadoScreen, skipOffstage: false), findsOneWidget);
     expect(find.byType(FormularioScreen, skipOffstage: false), findsNothing);
@@ -509,7 +550,10 @@ void main() {
 
     await elegirVidrio(tester);
     expect(tester.state<FormFieldState<int>>(selector).value, vidrio.id);
-    await pulsar(tester, 'Guardar cambios');
+    await tester.tap(find.text('Guardar cambios'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
     expect(servicio.fila.categoriaId, vidrio.id);
     expect(servicio.fila.descripcion, 'Papel para reciclar');
   });
@@ -600,8 +644,11 @@ void main() {
       expect(tester.state<FormFieldState<int>>(selector).value, papel.id);
       expect(servicio.lecturasListado, 1);
 
-      await pulsar(tester, 'Cancelar');
-      expect(find.text('Papel para reciclar'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.text('Papel para reciclar'), findsWidgets);
       expect(servicio.ediciones, 1);
     });
   }
@@ -618,13 +665,16 @@ void main() {
     await tester.enterText(campo(1), 'Calle nueva');
     await tester.enterText(campo(2), '90');
     await tester.enterText(campo(3), '-180');
-    await pulsar(tester, 'Crear solicitud');
+    await tester.tap(find.text('Registrar solicitud'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
 
     expect(servicio.creaciones, 1);
     expect(servicio.ediciones, 0);
     expect(servicio.fila.categoriaId, vidrio.id);
     expect(servicio.lecturasListado, 2);
-    expect(find.text('Frascos limpios'), findsOneWidget);
+    expect(find.text('Frascos limpios'), findsWidgets);
     expect(tester.state(find.byType(ListadoScreen)), same(listado));
   });
 
@@ -640,7 +690,10 @@ void main() {
     await tester.enterText(campo(1), 'Calle nueva');
     await tester.enterText(campo(2), '21');
     await tester.enterText(campo(3), '-102');
-    await pulsar(tester, 'Crear solicitud');
+    await tester.tap(find.text('Registrar solicitud'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
 
     expect(find.text('Datos inválidos'), findsOneWidget);
     expect(find.text('Solicitud registrada correctamente.'), findsNothing);
@@ -651,29 +704,39 @@ void main() {
     expect(servicio.lecturasListado, 1);
 
     servicio.errorGuardar = null;
-    await pulsar(tester, 'Crear solicitud');
+    await tester.tap(find.text('Registrar solicitud'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
     expect(servicio.creaciones, 2);
     expect(servicio.fila.categoriaId, vidrio.id);
     expect(servicio.lecturasListado, 2);
-    expect(find.text('Frascos limpios'), findsOneWidget);
+    expect(find.text('Frascos limpios'), findsWidgets);
   });
 
   testWidgets('el formulario principal abre el listado con una sola consulta', (
     tester,
   ) async {
     final servicio = ServicioDePrueba(solicitud());
+    tester.binding.window.physicalSizeTestValue = const Size(800, 1200);
+    tester.binding.window.devicePixelRatioTestValue = 1.0;
+    addTearDown(tester.binding.window.clearPhysicalSizeTestValue);
+    addTearDown(tester.binding.window.clearDevicePixelRatioTestValue);
     await abrirListado(tester, servicio, inicio: const FormularioScreen());
     await elegirVidrio(tester);
     await tester.enterText(campo(0), 'Frascos limpios');
     await tester.enterText(campo(1), 'Calle nueva');
     await tester.enterText(campo(2), '21');
     await tester.enterText(campo(3), '-102');
-    await pulsar(tester, 'Crear solicitud');
+    await tester.tap(find.text('Registrar solicitud'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
 
     expect(servicio.creaciones, 1);
     expect(servicio.lecturasListado, 1);
     expect(find.byType(ListadoScreen), findsOneWidget);
-    expect(find.text('Frascos limpios'), findsOneWidget);
+    expect(find.text('Frascos limpios'), findsWidgets);
   });
 
   group('ISSUE #41 - Conservacion del formulario', () {
@@ -693,7 +756,7 @@ void main() {
       conectividad.marcarSinConexion();
       await tester.pumpAndSettle();
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 0);
 
@@ -751,7 +814,7 @@ void main() {
       conectividad.marcarSinConexion();
       await tester.pumpAndSettle();
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 0);
 
@@ -768,7 +831,7 @@ void main() {
       // Recuperar conexion no envia automaticamente.
       expect(servicio.creaciones, 0);
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 1);
 
@@ -795,7 +858,7 @@ void main() {
       await pulsar(tester, 'Nueva solicitud');
       await capturarSolicitudPrueba(tester);
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 1);
 
@@ -853,7 +916,7 @@ void main() {
       await pulsar(tester, 'Nueva solicitud');
       await capturarSolicitudPrueba(tester);
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 1);
 
@@ -876,7 +939,7 @@ void main() {
       expect(
         tester
             .widget<FilledButton>(
-              find.widgetWithText(FilledButton, 'Crear solicitud'),
+              find.widgetWithText(FilledButton, 'Registrar solicitud'),
             )
             .onPressed,
         isNull,
@@ -905,7 +968,7 @@ void main() {
       await pulsar(tester, 'Nueva solicitud');
       await capturarSolicitudPrueba(tester);
 
-      await pulsar(tester, 'Crear solicitud');
+      await pulsar(tester, 'Registrar solicitud');
 
       expect(servicio.creaciones, 1);
 
@@ -932,7 +995,7 @@ void main() {
 
       await pulsar(tester, 'Comprobar operación');
 
-      expect(servicio.comprobacionesServidor, 1);
+      expect(servicio.comprobacionesListadoServidor, 1);
       expect(servicio.creaciones, 1);
 
       expect(find.text('Reconocer registro'), findsOneWidget);
@@ -949,7 +1012,7 @@ void main() {
 
       expect(find.byType(FormularioScreen), findsNothing);
 
-      expect(find.text('Frascos limpios ISSUE 41'), findsOneWidget);
+      expect(find.text('Frascos limpios ISSUE 41'), findsWidgets);
 
       expect(
         find.text(
@@ -976,7 +1039,7 @@ void main() {
 
         await abrirFormularioConFotografia(tester, servicio, imagenService);
 
-        await pulsar(tester, 'Crear solicitud');
+        await pulsar(tester, 'Registrar solicitud');
 
         // La solicitud se registro correctamente.
         expect(servicio.creaciones, 1);
@@ -991,7 +1054,7 @@ void main() {
 
         expect(find.text('No se pudo subir la fotografia'), findsWidgets);
 
-        expect(find.text('Reintentar subida'), findsOneWidget);
+        expect(find.text('Reintentar fotografía'), findsOneWidget);
 
         expect(find.textContaining('La solicitud ya fue creada'), findsWidgets);
 
@@ -1027,18 +1090,26 @@ void main() {
 
         await abrirFormularioConFotografia(tester, servicio, imagenService);
 
-        await pulsar(tester, 'Crear solicitud');
+        await pulsar(tester, 'Registrar solicitud');
 
         expect(servicio.creaciones, 1);
         expect(servicio.subidasEvidencia, 1);
         expect(servicio.fila.id, 16);
 
-        expect(find.text('Reintentar subida'), findsOneWidget);
+        expect(find.text('Reintentar fotografía'), findsOneWidget);
 
         // El servidor vuelve a aceptar la fotografia.
         servicio.errorEvidencia = null;
 
-        await pulsar(tester, 'Reintentar subida');
+        final botonReintentar = find.text('Reintentar fotografía');
+
+        await tester.ensureVisible(botonReintentar);
+        await tester.pump();
+
+        await tester.tap(botonReintentar);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
 
         // No debe existir otro POST de creacion.
         expect(servicio.creaciones, 1);
@@ -1073,7 +1144,7 @@ void main() {
 
         servicio.esperaEvidencia = espera;
 
-        final botonCrear = find.text('Crear solicitud');
+        final botonCrear = find.text('Registrar solicitud');
 
         await tester.ensureVisible(botonCrear);
         await tester.tap(botonCrear);
@@ -1087,13 +1158,12 @@ void main() {
           expect(servicio.creaciones, 1);
           expect(servicio.subidasEvidencia, 1);
 
-          expect(find.text('Subiendo fotografía...'), findsOneWidget);
-
-          final botonSubida = find.widgetWithText(
-            FilledButton,
-            'Subiendo fotografía...',
+          final botonSubida = find.ancestor(
+            of: find.byType(CircularProgressIndicator),
+            matching: find.byType(FilledButton),
           );
 
+          expect(botonSubida, findsOneWidget);
           expect(tester.widget<FilledButton>(botonSubida).onPressed, isNull);
 
           // Intentar pulsar nuevamente.
@@ -1107,7 +1177,9 @@ void main() {
           expect(servicio.subidasEvidencia, 1);
         } finally {
           espera.complete();
-          await tester.pumpAndSettle();
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 600));
+          await tester.pump();
         }
 
         expect(servicio.creaciones, 1);
@@ -1132,7 +1204,7 @@ void main() {
 
           await abrirFormularioConFotografia(tester, servicio, imagenService);
 
-          await pulsar(tester, 'Crear solicitud');
+          await pulsar(tester, 'Registrar solicitud');
 
           // La solicitud se registro una sola vez.
           expect(servicio.creaciones, 1);

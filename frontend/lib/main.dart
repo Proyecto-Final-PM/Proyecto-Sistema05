@@ -1,18 +1,13 @@
 import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
 import 'core/app_routes.dart';
 import 'core/app_tema.dart';
-
 import 'providers/auth_provider.dart';
 import 'providers/theme_provider.dart';
 import 'providers/solicitud_provider.dart';
 import 'providers/shake_provider.dart';
-
 import 'services/conectividad_service.dart';
-
 import 'screens/auth/auth_gate.dart';
 
 void main() {

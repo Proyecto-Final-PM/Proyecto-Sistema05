@@ -755,7 +755,9 @@ Get-Service MySQL80
 
 ## 19. Consideraciones para producción
 
-La configuración descrita corresponde al entorno de desarrollo.
+El backend se encuentra desplegado en Railway. Las instrucciones de las secciones anteriores corresponden principalmente al entorno de desarrollo local.
+
+Para conocer la configuración utilizada en Railway, consultar la sección 21.
 
 Para un despliegue en producción se debe considerar:
 
@@ -778,3 +780,173 @@ Las rutas auxiliares de prueba no se habilitan cuando NODE_ENV es production.
 - [Esquema de la base de datos](../database/schema.sql)
 - [Datos iniciales de prueba](../database/seed.sql)
 - [Configuración de ejemplo](.env.example)
+
+## 21. Despliegue del backend en Railway
+
+El backend se encuentra desplegado en Railway dentro del proyecto Sistema-Recoleccion-Reciclables, en el entorno production.
+
+### 21.1. Arquitectura de producción
+
+La infraestructura está compuesta por:
+
+- Servicio backend desarrollado con Node.js y Express.
+- Servicio MySQL centralizado.
+- Volumen persistente para MySQL.
+- Volumen independiente para evidencias fotográficas.
+- Comunicación interna entre el backend y MySQL.
+- Dominio público HTTPS para acceder a la API.
+
+### 21.2. Configuración del servicio
+
+| Parámetro | Configuración |
+|---|---|
+| Plataforma | Railway |
+| Proyecto | Sistema-Recoleccion-Reciclables |
+| Entorno | production |
+| Servicio | Proyecto-Sistema05 |
+| Repositorio | Proyecto-Final-PM/Proyecto-Sistema05 |
+| Directorio raíz | /backend |
+| Versión de Node.js | 24.x |
+| Comando de inicio | npm start |
+| Healthcheck | /api/health |
+| Dirección de escucha | 0.0.0.0 |
+| Puerto | Asignado por Railway |
+| Protocolo público | HTTPS |
+
+El primer despliegue se realizó desde la rama feature/despliegue-backend para verificar los cambios antes de integrarlos.
+
+Después de aprobar y fusionar el Pull Request, el servicio deberá quedar vinculado a la rama main.
+
+### 21.3. URL pública
+
+URL del servidor:
+
+https://proyecto-sistema05-production.up.railway.app
+
+URL base de la API:
+
+https://proyecto-sistema05-production.up.railway.app/api
+
+Endpoints públicos de verificación:
+
+- GET https://proyecto-sistema05-production.up.railway.app/api/health
+- GET https://proyecto-sistema05-production.up.railway.app/api/health/db
+
+### 21.4. Variables de entorno de producción
+
+Las variables se administran directamente desde Railway, sin utilizar archivos .env dentro del repositorio.
+
+| Variable | Configuración |
+|---|---|
+| NODE_ENV | production |
+| DB_HOST | Referencia interna al servicio MySQL |
+| DB_PORT | Referencia al puerto de MySQL |
+| DB_USER | Referencia al usuario de MySQL |
+| DB_PASSWORD | Referencia a la contraseña de MySQL |
+| DB_NAME | recoleccion_reciclables |
+| DB_CONNECTION_LIMIT | 10 |
+| DB_QUEUE_LIMIT | 50 |
+| DB_CONNECT_TIMEOUT | 5000 |
+| DB_MAX_IDLE | 5 |
+| DB_IDLE_TIMEOUT | 60000 |
+| JWT_SECRET | Clave privada generada para producción |
+| JWT_EXPIRES_IN | 1d |
+| CORS_ORIGIN | Orígenes web autorizados |
+| UPLOADS_DIR | /data/uploads |
+
+La variable PORT es proporcionada automáticamente por Railway.
+
+Las referencias configuradas para la conexión con MySQL son:
+
+```env
+DB_HOST=${{MySQL.MYSQLHOST}}
+DB_PORT=${{MySQL.MYSQLPORT}}
+DB_USER=${{MySQL.MYSQLUSER}}
+DB_PASSWORD=${{MySQL.MYSQLPASSWORD}}
+```
+
+Las contraseñas y claves secretas no deben copiarse a la documentación, al código fuente ni a GitHub.
+
+### 21.5. Base de datos centralizada
+
+El servicio MySQL se encuentra dentro del mismo proyecto de Railway.
+
+La base de datos utilizada por el sistema es recoleccion_reciclables, creada mediante database/schema.sql.
+
+Durante la inicialización del entorno académico se utilizó database/seed.sql para preparar los datos de prueba.
+
+Se verificó la existencia de las cinco tablas:
+
+- usuarios
+- categorias
+- solicitudes
+- historial
+- evidencias
+
+Railway puede mostrar inicialmente la base de datos predeterminada railway. Esto no afecta al backend, debido a que DB_NAME establece explícitamente la base de datos recoleccion_reciclables.
+
+No se deben volver a ejecutar los datos iniciales sobre la base de datos activa sin revisar previamente sus efectos.
+
+### 21.6. Almacenamiento de evidencias
+
+Se configuró un volumen independiente asociado al servicio backend.
+
+| Parámetro | Valor |
+|---|---|
+| Volumen | proyecto-sistema05-volume |
+| Punto de montaje | /data |
+| Directorio de fotografías | /data/uploads |
+
+El backend crea automáticamente el directorio de almacenamiento cuando se registra una fotografía.
+
+Los archivos se almacenan en el volumen y sus metadatos se registran en MySQL.
+
+La configuración del volumen fue aplicada durante el despliegue inicial. La persistencia efectiva de las fotografías después de reiniciar o redesplegar el servicio deberá verificarse en la actividad correspondiente.
+
+### 21.7. Configuración de CORS
+
+Durante las pruebas iniciales se autorizaron los siguientes orígenes:
+
+```env
+CORS_ORIGIN=http://localhost:8080,http://localhost:8081
+```
+
+Esta configuración permite realizar pruebas de integración con Flutter Web desde el entorno local.
+
+Cuando se publique Flutter Web, deberá agregarse su origen HTTPS definitivo.
+
+CORS no sustituye los mecanismos de autenticación y autorización mediante JWT.
+
+### 21.8. Pruebas iniciales en producción
+
+Se realizaron ocho comprobaciones mediante Postman y consultas a MySQL.
+
+| N.º | Prueba | Resultado |
+|---|---|---|
+| 1 | GET /api/health | 200 OK |
+| 2 | GET /api/health/db | 200 OK |
+| 3 | GET /api/prueba/protegida | 404 Not Found |
+| 4 | POST /api/auth/registro | 201 Created |
+| 5 | Verificación del usuario registrado en MySQL | Exitoso |
+| 6 | POST /api/auth/login | 200 OK |
+| 7 | GET /api/categorias | 200 OK |
+| 8 | GET /api/solicitudes | 200 OK |
+| | Total | 8/8 |
+
+Se comprobó que el backend es accesible mediante HTTPS, establece comunicación con MySQL, registra usuarios, genera tokens JWT y permite consultar información mediante peticiones autenticadas.
+
+También se confirmó que las rutas auxiliares de desarrollo no están disponibles cuando NODE_ENV es production.
+
+### 21.9. Validaciones pendientes
+
+El despliegue inicial se encuentra operativo. Las siguientes actividades se verificarán en los issues correspondientes de la cuarta ronda:
+
+- Revisión final de seguridad del backend.
+- Verificación y limitación de permisos del usuario MySQL.
+- Revisión de las cuentas de prueba antes de la entrega final.
+- Configuración definitiva de los orígenes CORS.
+- Persistencia de fotografías después de un redespliegue.
+- Pruebas integrales de los endpoints.
+- Integración con Flutter Web, Android y Windows.
+- Cambio de la rama de despliegue a main después de fusionar el Pull Request.
+- Verificación del despliegue definitivo desde main.

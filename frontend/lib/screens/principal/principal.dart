@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-
 import '../../core/app_routes.dart';
 import '../../core/breakpoints.dart';
 import '../../models/enums.dart';

@@ -106,10 +106,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
       Navigator.pushNamed(
         context,
         AppRoutes.listado,
-        arguments: {
-          'estado': null,
-          'cancelada': null,
-        },
+        arguments: {'estado': null, 'cancelada': null},
       );
       return;
     }
@@ -181,7 +178,29 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
             else if (provider.errorResumen != null)
               _construirError(provider)
             else
-              _construirResumen(provider),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (provider.resumenDesdeCache)
+                    Card(
+                      child: Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: Row(
+                          children: [
+                            const Icon(Icons.wifi_off),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Text(
+                                'Sin conexión. Mostrando las últimas solicitudes guardadas.',
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  _construirResumen(provider, usuario?.rol),
+                ],
+              ),
           ],
         ),
       ),
@@ -196,10 +215,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
           children: [
             const Text('No se pudo cargar el resumen.'),
             const SizedBox(height: 8),
-            Text(
-              provider.errorResumen!,
-              textAlign: TextAlign.center,
-            ),
+            Text(provider.errorResumen!, textAlign: TextAlign.center),
             const SizedBox(height: 12),
             ElevatedButton(
               onPressed: provider.cargarResumen,
@@ -211,7 +227,14 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
     );
   }
 
-  Widget _construirResumen(SolicitudProvider provider) {
+  Widget _construirResumen(SolicitudProvider provider, RolUsuario? rol) {
+    if (rol == RolUsuario.usuario) {
+      return _construirResumenUsuario(provider);
+    }
+
+    if (rol == RolUsuario.operador) {
+      return _construirResumenOperador(provider);
+    }
     final tarjetas = [
       (
         'Solicitadas',
@@ -269,8 +292,8 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
             final columnas = ancho >= Breakpoints.escritorioMinimo
                 ? 3
                 : ancho >= Breakpoints.movilMaximo
-                    ? 2
-                    : 1;
+                ? 2
+                : 1;
 
             return GridView.builder(
               shrinkWrap: true,
@@ -304,6 +327,134 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
     );
   }
 
+  Widget _construirResumenUsuario(SolicitudProvider provider) {
+    final recientes = provider.ultimasTresSolicitudes;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        SizedBox(
+          width: double.infinity,
+          child: ElevatedButton.icon(
+            onPressed: () {
+              Navigator.pushNamed(context, AppRoutes.formulario);
+            },
+            icon: const Icon(Icons.add),
+            label: const Text('Nueva solicitud'),
+          ),
+        ),
+        const SizedBox(height: 24),
+        Text(
+          'Mis solicitudes recientes',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 12),
+        if (recientes.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('Aún no tienes solicitudes recientes.'),
+            ),
+          )
+        else
+          ...recientes.map(
+            (solicitud) => Card(
+              child: ListTile(
+                leading: const Icon(Icons.recycling),
+                title: Text(
+                  solicitud.descripcion,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(solicitud.estado.etiquetaVisible),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pushNamed(context, AppRoutes.listado);
+                },
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _construirResumenOperador(SolicitudProvider provider) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          'Solicitudes pendientes de atención',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 12),
+        if (provider.solicitudesPendientes.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No hay solicitudes pendientes de atención.'),
+            ),
+          )
+        else
+          ...provider.solicitudesPendientes.map(
+            (solicitud) => Card(
+              child: ListTile(
+                leading: const Icon(Icons.assignment_outlined),
+                title: Text(
+                  solicitud.descripcion,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(solicitud.estado.etiquetaVisible),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.listado,
+                    arguments: {'estado': 'solicitada', 'cancelada': false},
+                  );
+                },
+              ),
+            ),
+          ),
+        const SizedBox(height: 24),
+        Text(
+          'Solicitudes en recolección',
+          style: Theme.of(context).textTheme.titleLarge,
+        ),
+        const SizedBox(height: 12),
+        if (provider.solicitudesEnRecoleccion.isEmpty)
+          const Card(
+            child: Padding(
+              padding: EdgeInsets.all(16),
+              child: Text('No hay solicitudes en recolección.'),
+            ),
+          )
+        else
+          ...provider.solicitudesEnRecoleccion.map(
+            (solicitud) => Card(
+              child: ListTile(
+                leading: const Icon(Icons.local_shipping_outlined),
+                title: Text(
+                  solicitud.descripcion,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                subtitle: Text(solicitud.estado.etiquetaVisible),
+                trailing: const Icon(Icons.chevron_right),
+                onTap: () {
+                  Navigator.pushNamed(
+                    context,
+                    AppRoutes.listado,
+                    arguments: {'estado': 'en_recoleccion', 'cancelada': false},
+                  );
+                },
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _construirTarjetaResumen({
     required String titulo,
     required int cantidad,
@@ -319,10 +470,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
           Navigator.pushNamed(
             context,
             AppRoutes.listado,
-            arguments: {
-              'estado': estado,
-              'cancelada': cancelada,
-            },
+            arguments: {'estado': estado, 'cancelada': cancelada},
           );
         },
         child: Padding(
@@ -335,11 +483,7 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                   color: color.withValues(alpha: 0.12),
                   borderRadius: BorderRadius.circular(12),
                 ),
-                child: Icon(
-                  icono,
-                  color: color,
-                  size: 26,
-                ),
+                child: Icon(icono, color: color, size: 26),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -358,9 +502,8 @@ class _PrincipalScreenState extends State<PrincipalScreen> {
                       cantidad.toString(),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
-                      style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                            fontWeight: FontWeight.bold,
-                          ),
+                      style: Theme.of(context).textTheme.headlineMedium
+                          ?.copyWith(fontWeight: FontWeight.bold),
                     ),
                   ],
                 ),

@@ -18,6 +18,10 @@ Los operadores podrán administrar las solicitudes, actualizar su estado y regis
 - **Comunicación:** API REST mediante HTTP y JSON.
 - **Autenticación:** JSON Web Tokens (JWT).
 - **Control de versiones:** Git y GitHub.
+- **Despliegue del backend:** Railway.
+- **Base de datos en producción:** MySQL alojado en Railway.
+- **Comunicación en producción:** HTTPS.
+- **Almacenamiento en producción:** Volúmenes persistentes de Railway.
 
 ## Estructura del proyecto
 
@@ -116,6 +120,32 @@ flutter run --dart-define=API_BASE_URL=http://192.168.1.100:3000/api
 ```
 
 Reemplazar `192.168.1.100` por la IPv4 real de la computadora.
+
+### Conexión con el backend en producción
+
+El backend se encuentra desplegado en Railway y proporciona acceso a la API mediante HTTPS.
+
+URL base de producción:
+
+```text
+https://proyecto-sistema05-production.up.railway.app/api
+```
+
+Para ejecutar Flutter utilizando el backend de producción:
+
+```bash
+flutter run --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+Para ejecutar Flutter Web desde un origen autorizado durante el desarrollo:
+
+```bash
+flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+La conexión con el backend de producción no requiere que los dispositivos se encuentren en la misma red local.
+
+Los orígenes de Flutter Web deben estar autorizados mediante la variable CORS_ORIGIN del backend. El dominio definitivo de la aplicación web se incorporará cuando se complete su publicación.
 
 ### Requisitos de conexión
 
@@ -318,6 +348,13 @@ El backend incluye los módulos de categorías, solicitudes, historial y evidenc
 - Recuperación de las conexiones con MySQL sin necesidad de reiniciar el backend.
 - Documentación específica del backend con instrucciones de instalación, configuración, inicialización de la base de datos y solución de problemas.
 
+- Backend desplegado en Railway y disponible mediante un dominio público HTTPS.
+- Base de datos MySQL centralizada en Railway.
+- Conexión entre el backend y MySQL configurada mediante referencias internas de Railway.
+- Volúmenes independientes para la base de datos y el almacenamiento de evidencias fotográficas.
+- Variables de entorno de producción administradas desde Railway.
+- Rutas auxiliares de desarrollo deshabilitadas en producción.
+
 ### Pruebas de robustez del backend
 
 Se realizaron 24 pruebas funcionales mediante Postman y PowerShell, distribuidas en cuatro bloques:
@@ -335,6 +372,28 @@ Se comprobó que el servidor permanece activo durante la interrupción de MySQL,
 También se verificó que el proceso del backend conserva el mismo PID durante la interrupción y recuperación, que las operaciones de escritura vuelven a funcionar y que los registros de errores no exponen información sensible durante las pruebas realizadas.
 
 Las pruebas no incluyen escenarios de estrés o saturación del pool de conexiones.
+
+### Pruebas iniciales del backend en producción
+
+Se realizó el despliegue del backend en Railway y se verificó su funcionamiento mediante Postman y consultas a MySQL.
+
+| Prueba | Resultado |
+|---|---|
+| Acceso público mediante HTTPS | Exitoso |
+| Verificación de la conexión con MySQL | Exitoso |
+| Rutas de desarrollo deshabilitadas | Exitoso |
+| Registro de usuario | Exitoso |
+| Verificación del usuario registrado en MySQL | Exitoso |
+| Inicio de sesión y generación de JWT | Exitoso |
+| Consulta de categorías | Exitoso |
+| Consulta de solicitudes | Exitoso |
+| **Total** | **8/8** |
+
+Los resultados confirman el funcionamiento básico de la API en producción y la comunicación con la base de datos centralizada.
+
+La validación de persistencia de fotografías después de un redespliegue, las pruebas integrales de la API, la revisión final de seguridad y la integración con las plataformas de Flutter se realizarán en las actividades correspondientes de la cuarta ronda.
+
+Para consultar la configuración detallada del despliegue, revisar la [documentación del backend](backend/README.md).
 
 ## Categorías y evidencias fotográficas
 

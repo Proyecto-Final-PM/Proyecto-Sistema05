@@ -10,19 +10,26 @@ Establece las rutas, métodos HTTP, estructuras JSON, permisos y respuestas que 
 
 ## 2. Configuración general
 
+## 2. Configuración general
+
 **URL base local:** `http://localhost:3000/api`
 
-La dirección cambia según el dispositivo desde el que se acceda al backend (emulador Android, navegador, celular físico). Las rutas de este documento ya incluyen el prefijo `/api`.
+**URL base de producción:** `https://proyecto-sistema05-production.up.railway.app/api`
+
+Durante el desarrollo local, la dirección cambia según el dispositivo desde el que se acceda al backend (emulador Android, navegador, celular físico).
+
+En producción, todas las plataformas utilizan la misma URL base HTTPS proporcionada por Railway.
+
+Las rutas de este documento ya incluyen el prefijo `/api`, por lo que no debe duplicarse al construir las peticiones.
 
 **Formato de comunicación:**
 
-- Protocolo: HTTP durante el desarrollo local.
-
+- Protocolo: HTTP durante el desarrollo local y HTTPS en producción.
 - Formato de datos: JSON (excepto la subida de imágenes, que usa `multipart/form-data`).
-
 - Codificación: UTF-8.
-
 - Autenticación: JWT mediante Bearer Token.
+
+Los orígenes de Flutter Web deben estar autorizados mediante la variable CORS_ORIGIN del backend.
 
 ### 2.1. Resumen de endpoints
 

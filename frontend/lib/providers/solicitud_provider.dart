@@ -171,6 +171,7 @@ class SolicitudProvider extends ChangeNotifier {
   }
 
   // ISSUE #40: Metadatos independientes de cada recurso.
+  final estadoResumen = EstadoConsulta();
   final estadoListado = EstadoConsulta();
   final estadoDetalle = EstadoConsulta();
   final estadoCategorias = EstadoConsulta();
@@ -192,6 +193,12 @@ class SolicitudProvider extends ChangeNotifier {
 
   // ISSUE #40: Identificar información almacenada en caché.
   bool get listadoDesdeCache => estadoListado.desdeCache;
+
+  bool get resumenDesdeCache => estadoResumen.desdeCache;
+
+  bool get resumenSinConexion => estadoResumen.sinConexion;
+
+  bool get resumenSinDatosEnCache => estadoResumen.sinDatosEnCache;
 
   bool get detalleDesdeCache => estadoDetalle.desdeCache;
 
@@ -452,28 +459,33 @@ class SolicitudProvider extends ChangeNotifier {
   Future<void> cargarResumen() async {
     if (_disposed || _cargandoResumen) return;
 
+    final version = estadoResumen.iniciar();
     final versionSesion = _versionSesion;
 
     _cargandoResumen = true;
-
     _errorResumen = null;
 
     notifyListeners();
 
     try {
-      final solicitudes = await _solicitudService.listarSolicitudes();
+      final resultado = await _solicitudService.listarSolicitudesConMetadatos();
 
-      if (!_sesionVigente(versionSesion)) return;
+      if (!_sesionVigente(versionSesion) || !estadoResumen.vigente(version)) {
+        return;
+      }
 
-      _solicitudesResumen = solicitudes;
+      _solicitudesResumen = resultado.datos;
+      estadoResumen.actualizar(resultado);
     } catch (e) {
-      if (!_sesionVigente(versionSesion)) return;
+      if (!_sesionVigente(versionSesion) || !estadoResumen.vigente(version)) {
+        return;
+      }
 
       _errorResumen = _mensajeError(e);
+      estadoResumen.registrarError(e);
     } finally {
-      if (_sesionVigente(versionSesion)) {
+      if (_sesionVigente(versionSesion) && estadoResumen.vigente(version)) {
         _cargandoResumen = false;
-
         notifyListeners();
       }
     }
@@ -500,6 +512,26 @@ class SolicitudProvider extends ChangeNotifier {
 
   int get totalCanceladas =>
       _solicitudesResumen.where((s) => s.cancelada).length;
+
+  // Solicitudes recientes del usuario.
+  List<Solicitud> get solicitudesRecientes =>
+      _solicitudesResumen.where((s) => !s.cancelada).toList()..sort((a, b) {
+        final fechaA = a.fechaCreacion ?? DateTime(2000);
+        final fechaB = b.fechaCreacion ?? DateTime(2000);
+        return fechaB.compareTo(fechaA);
+      });
+
+  List<Solicitud> get ultimasTresSolicitudes =>
+      solicitudesRecientes.take(3).toList();
+
+  // Solicitudes que requieren atención del operador.
+  List<Solicitud> get solicitudesPendientes => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.solicitada)
+      .toList();
+
+  List<Solicitud> get solicitudesEnRecoleccion => _solicitudesResumen
+      .where((s) => !s.cancelada && s.estado == EstadoSolicitud.enRecoleccion)
+      .toList();
 
   // Crear solicitud y refrescar el listado.
   Future<bool> crearSolicitud({
@@ -1313,6 +1345,7 @@ class SolicitudProvider extends ChangeNotifier {
     estadoDetalle.limpiar();
     estadoHistorial.limpiar();
     estadoEvidencias.limpiar();
+    estadoResumen.limpiar();
 
     _solicitudes = [];
     _categorias = [];

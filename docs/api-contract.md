@@ -142,6 +142,37 @@ Cuando ocurre un error, la API devuelve un código HTTP y un objeto JSON con la 
 | 413 | Archivo demasiado grande |
 | 500 | Error interno del servidor |
 | 503 | Servicio no disponible (no hay conexión con la base de datos) |
+| 429 | Too Many Requests | Se superó el límite de peticiones permitido. |
+
+## Limitación de peticiones y restricciones de seguridad
+
+La API establece los siguientes límites:
+
+| Método | Endpoint | Límite |
+|---|---|---|
+| POST | `/api/auth/login` | 10 intentos fallidos por IP cada 15 minutos |
+| POST | `/api/auth/registro` | 5 peticiones por IP cada 60 minutos |
+| POST | `/api/solicitudes/:id/evidencias` | 20 peticiones por usuario cada 15 minutos |
+
+Cuando se supera un límite, la API devuelve HTTP 429 con la estructura habitual de errores:
+
+```json
+{
+    "error": "Demasiados intentos de inicio de sesión. Intenta nuevamente más tarde."
+}
+```
+
+El mensaje depende de la operación realizada.
+
+Las respuestas de las rutas limitadas incluyen los encabezados `RateLimit` y `RateLimit-Policy`. Las respuestas de bloqueo incluyen `Retry-After`.
+
+Restricciones adicionales:
+
+- Las peticiones JSON no deben superar los 100 KB.
+- Las contraseñas no deben superar los 72 bytes.
+- La carga de evidencias admite exclusivamente una imagen mediante el campo `imagen`, sin campos adicionales.
+- Los tokens deben corresponder a usuarios existentes y conservar su rol vigente.
+- Las rutas `/api/prueba/*` no están disponibles en producción.
 
 ### Error común 503
 

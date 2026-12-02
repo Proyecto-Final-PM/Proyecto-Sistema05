@@ -11,7 +11,11 @@ const upload = multer({
     storage: storage,
     limits: {
         fileSize: MAX_FILE_SIZE,
-        files: 1
+        files: 1,
+        fields: 0,
+        parts: 2,
+        fieldNameSize: 50,
+        headerPairs: 100
     }
 });
 

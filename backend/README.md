@@ -950,3 +950,63 @@ El despliegue inicial se encuentra operativo. Las siguientes actividades se veri
 - Integración con Flutter Web, Android y Windows.
 - Cambio de la rama de despliegue a main después de fusionar el Pull Request.
 - Verificación del despliegue definitivo desde main.
+
+## Seguridad y configuración de producción
+
+### Autenticación y autorización
+
+Los tokens JWT utilizan el algoritmo HS256. Cada petición protegida verifica la firma, expiración, identificador y rol del usuario, además de comprobar su existencia y rol actual en MySQL.
+
+Las contraseñas se almacenan mediante bcrypt con un factor de costo de 10. El inicio de sesión realiza una comparación bcrypt incluso cuando el correo no existe, reduciendo las diferencias temporales entre respuestas.
+
+### Limitación de peticiones
+
+| Operación | Límite | Periodo |
+|---|---:|---|
+| Inicio de sesión | 10 intentos fallidos por IP | 15 minutos |
+| Registro | 5 peticiones por IP | 60 minutos |
+| Carga de evidencias | 20 peticiones por usuario | 15 minutos |
+
+Al superar los límites, la API responde con HTTP 429.
+
+Los contadores se almacenan en memoria y se reinician cuando el servidor vuelve a iniciar. No se comparten entre múltiples instancias.
+
+La variable `RATE_LIMIT_RAILWAY` permite habilitar la identificación de IP mediante el encabezado `X-Real-IP` en el entorno de producción de Railway. Su activación está sujeta a la validación del proxy público.
+
+### Protección HTTP
+
+Se utiliza Helmet para incorporar encabezados de seguridad. Las respuestas de autenticación incluyen `Cache-Control: no-store`.
+
+Las peticiones JSON tienen un límite de 100 KB y los orígenes web autorizados se configuran mediante `CORS_ORIGIN`.
+
+### Seguridad de MySQL
+
+En producción, el backend utiliza una conexión privada y una cuenta exclusiva de aplicación con privilegios mínimos.
+
+| Tabla | Privilegios |
+|---|---|
+| usuarios | SELECT, INSERT |
+| categorias | SELECT, INSERT, UPDATE |
+| solicitudes | SELECT, INSERT, UPDATE |
+| historial | SELECT, INSERT |
+| evidencias | SELECT, INSERT |
+
+La cuenta de aplicación no requiere privilegios administrativos, eliminación de registros ni modificación de la estructura de las tablas.
+
+### Protección de evidencias
+
+Las fotografías requieren autenticación y autorización de acceso. Se admite una imagen JPEG, PNG o WebP por petición, con un tamaño máximo de 5 MB.
+
+Se verifica la firma binaria del archivo y se rechazan campos multipart adicionales. Las fotografías se almacenan fuera del acceso público directo.
+
+### Manejo de secretos y errores
+
+Los archivos `.env` y las fotografías almacenadas localmente se excluyen del control de versiones.
+
+Los errores internos se manejan mediante mensajes controlados. Las rutas de prueba y el generador de tokens están restringidos a los entornos de desarrollo y pruebas.
+
+### Validaciones pendientes de producción
+
+- Comprobar la identificación de IP mediante el proxy público de Railway.
+- Incorporar el dominio definitivo de Firebase Hosting a los orígenes autorizados.
+- Verificar el funcionamiento de las medidas de seguridad después del despliegue.

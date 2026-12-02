@@ -2,6 +2,17 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
 const jwt = require('jsonwebtoken');
 
+// Restringir la generación de tokens de prueba.
+const entorno = process.env.NODE_ENV || 'development';
+
+if (!['development', 'test'].includes(entorno)) {
+    console.error(
+        'Error: el generador de tokens solo puede utilizarse en desarrollo o pruebas.'
+    );
+
+    process.exit(1);
+}
+
 const secreto = process.env.JWT_SECRET;
 if (!secreto) {
     console.error('Falta JWT_SECRET en backend/.env');

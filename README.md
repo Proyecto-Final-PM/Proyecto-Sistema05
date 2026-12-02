@@ -440,6 +440,24 @@ Se realizaron 15 comprobaciones de categorías y 36 comprobaciones de evidencias
 
 Se verificaron las operaciones exitosas, validaciones, permisos por rol, formatos de imagen, tamaño máximo, protección de archivos y persistencia después de reiniciar el servidor.
 
+## Seguridad del sistema
+
+El backend incorpora las siguientes medidas de seguridad:
+
+- Autenticación mediante JWT con algoritmo HS256 y expiración.
+- Validación de identidad y roles contra la base de datos.
+- Almacenamiento de contraseñas mediante bcrypt.
+- Limitación de intentos de autenticación, registros y carga de evidencias.
+- Encabezados HTTP de seguridad mediante Helmet.
+- Configuración de CORS mediante orígenes autorizados.
+- Acceso privado a las evidencias fotográficas.
+- Validación del formato y tamaño de archivos.
+- Manejo controlado de errores sin exposición de información interna.
+- Conexión privada a MySQL en Railway mediante un usuario con privilegios mínimos.
+- Deshabilitación de rutas y herramientas de prueba en producción.
+
+Las credenciales se administran mediante variables de entorno y no deben incluirse en el repositorio.
+
 ## Integrantes
 
 - Tania Paola Garcia Meza

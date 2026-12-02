@@ -1,11 +1,23 @@
+
 const express = require('express');
 const { body } = require('express-validator');
 const authController = require('../controllers/auth.controller');
 const { verificarToken } = require('../middlewares/auth');
 
+const {
+    limitarLogin,
+    limitarRegistro
+} = require('../middlewares/rateLimit');
+
 const router = express.Router();
 
-// Validaciones para el registro
+// Evitar el almacenamiento de respuestas de autenticación.
+router.use((req, res, next) => {
+    res.setHeader('Cache-Control', 'no-store');
+    next();
+});
+
+// Validaciones para el registro.
 const validarRegistro = [
     body('nombre')
         .isString()
@@ -31,13 +43,14 @@ const validarRegistro = [
         })
 ];
 
-// Validaciones para el inicio de sesión
+// Validaciones para el inicio de sesión.
 const validarLogin = [
     body('correo')
         .isString()
         .bail()
         .trim()
-        .notEmpty()
+        .isEmail()
+        .isLength({ max: 150 })
         .toLowerCase(),
 
     body('password')
@@ -49,21 +62,23 @@ const validarLogin = [
         })
 ];
 
-// Registro público
+// Registro público con limitación de peticiones.
 router.post(
     '/registro',
+    limitarRegistro,
     validarRegistro,
     authController.registrar
 );
 
-// Inicio de sesión público
+// Inicio de sesión con protección contra intentos repetidos.
 router.post(
     '/login',
+    limitarLogin,
     validarLogin,
     authController.iniciarSesion
 );
 
-// Consultar usuario autenticado
+// Consultar usuario autenticado.
 router.get(
     '/me',
     verificarToken,

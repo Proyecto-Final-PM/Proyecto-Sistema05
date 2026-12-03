@@ -538,12 +538,18 @@ class _ListadoScreenState extends State<ListadoScreen> {
     return Column(
       children: [
         DropdownButtonFormField<String?>(
-          key: ValueKey('estado_${provider.estadoFiltro}'),
-          initialValue: provider.estadoFiltro,
+          key: ValueKey(
+            'estado_${provider.estadoFiltro}_${provider.canceladaFiltro}',
+          ),
+          initialValue: provider.canceladaFiltro == true
+              ? 'cancelada'
+              : provider.estadoFiltro,
           isExpanded: true,
           decoration: InputDecoration(
             labelText: 'Estado',
-            border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(12),
+            ),
           ),
           items: const [
             DropdownMenuItem<String?>(
@@ -565,6 +571,10 @@ class _ListadoScreenState extends State<ListadoScreen> {
             DropdownMenuItem<String?>(
               value: 'finalizada',
               child: Text('Finalizada'),
+            ),
+            DropdownMenuItem<String?>(
+              value: 'cancelada',
+              child: Text('Cancelada'),
             ),
           ],
           onChanged: provider.cambiarEstadoFiltro,

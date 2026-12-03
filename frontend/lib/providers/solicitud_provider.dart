@@ -705,7 +705,13 @@ class SolicitudProvider extends ChangeNotifier {
 
   // Cambiar filtro de estado.
   Future<void> cambiarEstadoFiltro(String? estado) async {
-    _estadoFiltro = estado;
+    if (estado == 'cancelada') {
+      _estadoFiltro = null;
+      _canceladaFiltro = true;
+    } else {
+      _estadoFiltro = estado;
+      _canceladaFiltro = estado == null ? null : false;
+    }
 
     await cargarSolicitudes();
   }

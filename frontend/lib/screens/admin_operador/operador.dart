@@ -63,6 +63,7 @@ typedef _ConsultaSolicitudes = ({
   String busqueda,
   EstadoSolicitud? estado,
   int? categoriaId,
+  bool? cancelada,
 });
 
 // ISSUE #40: Estado independiente de cada consulta.
@@ -111,9 +112,13 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   EstadoSolicitud? _filtroEstado;
   int? _filtroCategoria;
+  bool? _filtroCancelada;
 
   bool _cargando = false;
   bool _cargandoCategorias = false;
+  bool _guardandoCategoria = false;
+  int? _categoriaEditandoId;
+  final TextEditingController _nombreCategoriaCtrl = TextEditingController();
   bool _cargandoHistorial = false;
   bool _procesandoAccion = false;
 
@@ -207,6 +212,8 @@ class _PanelOperadorState extends State<_PanelOperador> {
     _busquedaCtrl.removeListener(_onBusquedaChanged);
     _busquedaCtrl.dispose();
     _tieneBusquedaNotifier.dispose();
+
+    _nombreCategoriaCtrl.dispose();
 
     super.dispose();
   }
@@ -368,12 +375,183 @@ class _PanelOperadorState extends State<_PanelOperador> {
     }
   }
 
+  // Preparar el formulario para crear una categoría.
+  void _prepararNuevaCategoria() {
+    setState(() {
+      _categoriaEditandoId = null;
+      _nombreCategoriaCtrl.clear();
+    });
+  }
+
+  // Preparar el formulario para editar una categoría.
+  void _prepararEdicionCategoria(Categoria categoria) {
+    setState(() {
+      _categoriaEditandoId = categoria.id;
+      _nombreCategoriaCtrl.text = categoria.nombre;
+    });
+  }
+
+  // Guardar una categoría nueva o actualizar una existente.
+  Future<void> _guardarCategoria() async {
+    if (_guardandoCategoria) return;
+
+    final nombre = _nombreCategoriaCtrl.text.trim();
+
+    if (nombre.isEmpty || nombre.length > 80) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('El nombre debe tener entre 1 y 80 caracteres.'),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _guardandoCategoria = true);
+
+    try {
+      if (_categoriaEditandoId == null) {
+        await _operadorService.crearCategoria(nombre: nombre);
+      } else {
+        await _operadorService.actualizarCategoria(
+          categoriaId: _categoriaEditandoId!,
+          nombre: nombre,
+        );
+      }
+
+      if (!mounted) return;
+
+      _nombreCategoriaCtrl.clear();
+
+      setState(() => _categoriaEditandoId = null);
+
+      await _cargarCategorias();
+
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Categoría guardada correctamente.')),
+      );
+    } on ApiException catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(e.message)));
+    } catch (e) {
+      if (!mounted) return;
+
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('No se pudo guardar la categoría: $e')),
+      );
+    } finally {
+      if (mounted) {
+        setState(() => _guardandoCategoria = false);
+      }
+    }
+  }
+
   void _mostrarSnack(String mensaje) {
     if (!mounted) return;
 
     final messenger = ScaffoldMessenger.maybeOf(context);
 
     messenger?.showSnackBar(SnackBar(content: Text(mensaje)));
+  }
+
+  // Sección para administrar las categorías.
+  Widget _construirAdministracionCategorias(BuildContext context) {
+    final editando = _categoriaEditandoId != null;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    'Administrar categorías',
+                    style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                IconButton(
+                  tooltip: 'Nueva categoría',
+                  onPressed: _guardandoCategoria
+                      ? null
+                      : _prepararNuevaCategoria,
+                  icon: const Icon(Icons.add_circle_outline),
+                ),
+              ],
+            ),
+
+            TextField(
+              controller: _nombreCategoriaCtrl,
+              enabled: !_guardandoCategoria,
+              maxLength: 80,
+              textCapitalization: TextCapitalization.sentences,
+              decoration: InputDecoration(
+                labelText: editando
+                    ? 'Editar nombre de categoría'
+                    : 'Nombre de la nueva categoría',
+                border: const OutlineInputBorder(),
+                prefixIcon: const Icon(Icons.category_outlined),
+              ),
+            ),
+
+            const SizedBox(height: 8),
+
+            Row(
+              children: [
+                Expanded(
+                  child: ElevatedButton.icon(
+                    onPressed: _guardandoCategoria ? null : _guardarCategoria,
+                    icon: Icon(editando ? Icons.save : Icons.add),
+                    label: Text(editando ? 'Actualizar' : 'Crear categoría'),
+                  ),
+                ),
+                if (editando) ...[
+                  const SizedBox(width: 8),
+                  TextButton(
+                    onPressed: _guardandoCategoria
+                        ? null
+                        : _prepararNuevaCategoria,
+                    child: const Text('Cancelar'),
+                  ),
+                ],
+              ],
+            ),
+
+            const Divider(height: 24),
+
+            const Text(
+              'Categorías registradas',
+              style: TextStyle(fontWeight: FontWeight.w600),
+            ),
+
+            if (_categorias.isEmpty)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 12),
+                child: Text('No hay categorías registradas.'),
+              )
+            else
+              for (final categoria in _categorias)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.label_outline),
+                  title: Text(categoria.nombre),
+                  trailing: IconButton(
+                    tooltip: 'Editar ${categoria.nombre}',
+                    onPressed: _guardandoCategoria
+                        ? null
+                        : () => _prepararEdicionCategoria(categoria),
+                    icon: const Icon(Icons.edit_outlined),
+                  ),
+                ),
+          ],
+        ),
+      ),
+    );
   }
 
   String _nombreCategoria(int categoriaId) {
@@ -390,6 +568,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
     busqueda: _busquedaCtrl.text.trim(),
     estado: _filtroEstado,
     categoriaId: _filtroCategoria,
+    cancelada: _filtroCancelada,
   );
 
   bool _coincideConFiltros(
@@ -398,7 +577,8 @@ class _PanelOperadorState extends State<_PanelOperador> {
   ) =>
       (consulta.estado == null || solicitud.estado == consulta.estado) &&
       (consulta.categoriaId == null ||
-          solicitud.categoriaId == consulta.categoriaId);
+          solicitud.categoriaId == consulta.categoriaId) &&
+      (consulta.cancelada == null || solicitud.cancelada == consulta.cancelada);
 
   Solicitud _conservarConfirmacion(Solicitud recibida) {
     final confirmada = _confirmadas[recibida.id];
@@ -473,6 +653,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
             busqueda: consulta.busqueda,
             estado: consulta.estado,
             categoriaId: consulta.categoriaId,
+            cancelada: consulta.cancelada,
           );
 
       if (!mounted || seq != _peticionSolicitudesSeq) {
@@ -775,6 +956,14 @@ class _PanelOperadorState extends State<_PanelOperador> {
       case EstadoSolicitud.finalizada:
         return 'Finalizada';
     }
+  }
+
+  String _etiquetaEstadoSolicitud(Solicitud solicitud) {
+    if (solicitud.cancelada) {
+      return 'Cancelada';
+    }
+
+    return _etiquetaEstado(solicitud.estado);
   }
 
   String _etiquetaAccionHistorial(AccionHistorial accion) {
@@ -1112,28 +1301,39 @@ class _PanelOperadorState extends State<_PanelOperador> {
     int? valorFiltroCategoria,
     bool esCelular,
   ) {
-    final dropdownEstado = DropdownButtonFormField<EstadoSolicitud?>(
+    final dropdownEstado = DropdownButtonFormField<String>(
       key: const ValueKey('filtro_estado_operador'),
-      initialValue: _filtroEstado,
+      initialValue: _filtroCancelada == true
+          ? 'cancelada'
+          : _filtroEstado?.toJson() ?? 'todos',
       isExpanded: true,
       decoration: const InputDecoration(
         labelText: 'Estado',
         border: OutlineInputBorder(),
       ),
       items: [
-        const DropdownMenuItem<EstadoSolicitud?>(
-          value: null,
-          child: Text('Todos'),
-        ),
+        const DropdownMenuItem(value: 'todos', child: Text('Todos')),
         ...EstadoSolicitud.values.map(
-          (est) => DropdownMenuItem<EstadoSolicitud?>(
-            value: est,
-            child: Text(_etiquetaEstado(est), overflow: TextOverflow.ellipsis),
+          (est) => DropdownMenuItem(
+            value: est.toJson(),
+            child: Text(_etiquetaEstado(est)),
           ),
         ),
+        const DropdownMenuItem(value: 'cancelada', child: Text('Cancelada')),
       ],
       onChanged: (val) {
-        setState(() => _filtroEstado = val);
+        setState(() {
+          _filtroEstado = val == null || val == 'todos' || val == 'cancelada'
+              ? null
+              : EstadoSolicitud.values.firstWhere((est) => est.toJson() == val);
+
+          _filtroCancelada = val == 'cancelada'
+              ? true
+              : val == 'todos'
+              ? null
+              : false;
+        });
+
         _cargarSolicitudes();
       },
     );
@@ -1177,11 +1377,15 @@ class _PanelOperadorState extends State<_PanelOperador> {
       );
     }
 
-    return Row(
+    return Column(
       children: [
-        Expanded(child: dropdownEstado),
-        const SizedBox(width: 12),
-        Expanded(child: dropdownCategoria),
+        Row(
+          children: [
+            Expanded(child: dropdownEstado),
+            const SizedBox(width: 12),
+            Expanded(child: dropdownCategoria),
+          ],
+        ),
       ],
     );
   }
@@ -1253,7 +1457,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
                         children: [
                           Text(
                             '#${s.id} · $categoriaNombre '
-                            '(${_etiquetaEstado(s.estado)})',
+                            '(${_etiquetaEstadoSolicitud(s)})',
                             style: Theme.of(context).textTheme.titleMedium,
                           ),
                           const SizedBox(height: 4),
@@ -1279,7 +1483,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
                               children: [
                                 Text(
                                   '#${s.id} · $categoriaNombre '
-                                  '(${_etiquetaEstado(s.estado)})',
+                                  '(${_etiquetaEstadoSolicitud(s)})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: Theme.of(context)
@@ -1481,6 +1685,10 @@ class _PanelOperadorState extends State<_PanelOperador> {
                         reintentar: _cargarCategorias,
                         cargando: _cargandoCategorias,
                       ),
+
+                      const SizedBox(height: 12),
+                      _construirAdministracionCategorias(context),
+                      const SizedBox(height: 12),
 
                       if (_errorCategorias != null &&
                           !_estadoCategorias.sinConexion)

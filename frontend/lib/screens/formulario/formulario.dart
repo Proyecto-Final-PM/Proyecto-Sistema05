@@ -398,7 +398,18 @@ class _FormularioScreenState extends State<FormularioScreen> {
         }
 
         if (decision == 'confirmar') {
-          _finalizarRegistroReconocido();
+          if (_imagenSeleccionada != null) {
+            setState(() {
+              _solicitudCreadaId = id;
+            });
+
+            _mostrarAvisoEscritura(
+              'Los cambios de la solicitud fueron confirmados. '
+              'La fotografía permanece pendiente de envío.',
+            );
+          } else {
+            _finalizarRegistroReconocido();
+          }
         } else {
           _mostrarAvisoEscritura(
             'Puedes revisar los campos y guardar nuevamente.',
@@ -741,7 +752,9 @@ class _FormularioScreenState extends State<FormularioScreen> {
 
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('No se pudo obtener la ubicación. Inténtalo nuevamente.'),
+          content: Text(
+            'No se pudo obtener la ubicación. Inténtalo nuevamente.',
+          ),
         ),
       );
     } finally {
@@ -833,7 +846,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
         if (!subidaCorrecta) {
           _mostrarAvisoEscritura(
             _errorEvidencia ??
-                'La solicitud fue creada, pero no se pudo '
+                'La solicitud fue guardada, pero no se pudo '
                     'subir la fotografía.',
           );
 
@@ -906,14 +919,25 @@ class _FormularioScreenState extends State<FormularioScreen> {
       bool guardado = false;
 
       if (_esEdicion) {
+        final solicitudId = widget.solicitudInicial!.id;
+
         guardado = await provider.actualizarSolicitud(
-          id: widget.solicitudInicial!.id,
+          id: solicitudId,
           categoriaId: categoriaId,
           descripcion: descripcion,
           direccion: direccion,
           latitud: latitud,
           longitud: longitud,
         );
+
+        if (!mounted) return;
+
+        // Asociar la nueva evidencia a la solicitud existente.
+        if (guardado && imagen != null) {
+          setState(() {
+            _solicitudCreadaId = solicitudId;
+          });
+        }
       } else if (imagen != null) {
         final solicitud = await provider.crearSolicitudConResultado(
           categoriaId: categoriaId,
@@ -966,7 +990,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
         if (!subidaCorrecta) {
           _mostrarAvisoEscritura(
             _errorEvidencia ??
-                'La solicitud fue creada, pero no se pudo '
+                'La solicitud fue guardada, pero no se pudo '
                     'subir la fotografía.',
           );
 
@@ -1098,10 +1122,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
             ],
           ),
         ),
-        if (accionDerecha != null) ...[
-          const SizedBox(width: 8),
-          accionDerecha,
-        ],
+        if (accionDerecha != null) ...[const SizedBox(width: 8), accionDerecha],
       ],
     );
   }
@@ -1733,9 +1754,14 @@ class _FormularioScreenState extends State<FormularioScreen> {
                                         _seleccionandoImagen ||
                                         _revisandoOperacion ||
                                         solicitudProvider.escribiendo ||
-                                        _tieneOperacionIncierta(solicitudProvider) ||
+                                        _tieneOperacionIncierta(
+                                          solicitudProvider,
+                                        ) ||
                                         (_solicitudCreadaId == null &&
-                                            _categoriaValida(solicitudProvider) == null)
+                                            _categoriaValida(
+                                                  solicitudProvider,
+                                                ) ==
+                                                null)
                                     ? null
                                     : _guardarSolicitud,
                                 child: _enviando || _subiendoEvidencia
@@ -1760,7 +1786,7 @@ class _FormularioScreenState extends State<FormularioScreen> {
                             if (_errorEvidencia != null) ...[
                               const SizedBox(height: 10),
                               Text(
-                                'La solicitud ya fue creada, pero no se pudo subir la fotografía. '
+                                'La solicitud ya fue guardada, pero no se pudo subir la fotografía. '
                                 'Puedes seleccionar otra imagen o reintentar.',
                                 style: textTheme.bodySmall?.copyWith(
                                   color: alertaColor,

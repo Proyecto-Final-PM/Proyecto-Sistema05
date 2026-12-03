@@ -61,11 +61,13 @@ class OperadorService {
     String? busqueda,
     EstadoSolicitud? estado,
     int? categoriaId,
+    bool? cancelada,
   }) async {
     final resultado = await listarSolicitudesOperadorConMetadatos(
       busqueda: busqueda,
       estado: estado,
       categoriaId: categoriaId,
+      cancelada: cancelada,
     );
 
     return resultado.datos;
@@ -78,6 +80,7 @@ class OperadorService {
     String? busqueda,
     EstadoSolicitud? estado,
     int? categoriaId,
+    bool? cancelada,
   }) async {
     final Map<String, dynamic> params = {};
 
@@ -91,6 +94,10 @@ class OperadorService {
 
     if (categoriaId != null) {
       params['categoria_id'] = categoriaId;
+    }
+
+    if (cancelada != null) {
+      params['cancelada'] = cancelada;
     }
 
     final resultado = await _apiService.getConMetadatos(
@@ -231,5 +238,66 @@ class OperadorService {
         .toList();
 
     return _convertirResultado(resultado, historial);
+  }
+
+  // Crear una categoría.
+  Future<Categoria> crearCategoria({required String nombre}) async {
+    final nombreLimpio = nombre.trim();
+
+    if (nombreLimpio.isEmpty || nombreLimpio.length > 80) {
+      throw ApiException('El nombre debe tener entre 1 y 80 caracteres.');
+    }
+
+    final respuesta = await _apiService.post(
+      '/categorias',
+      data: {'nombre': nombreLimpio},
+    );
+
+    if (respuesta is! Map ||
+        respuesta['id'] is! num ||
+        respuesta['nombre'] is! String) {
+      throw ApiException('La respuesta de creación de categoría no es válida.');
+    }
+
+    final categoria = Categoria.fromJson(Map<String, dynamic>.from(respuesta));
+
+    if (categoria.id <= 0 || categoria.nombre.trim().isEmpty) {
+      throw ApiException('El servidor devolvió una categoría no válida.');
+    }
+
+    return categoria;
+  }
+
+  // Actualizar una categoría.
+  Future<Categoria> actualizarCategoria({
+    required int categoriaId,
+    required String nombre,
+  }) async {
+    final nombreLimpio = nombre.trim();
+
+    if (categoriaId <= 0 || nombreLimpio.isEmpty || nombreLimpio.length > 80) {
+      throw ApiException('Los datos de la categoría no son válidos.');
+    }
+
+    final respuesta = await _apiService.put(
+      '/categorias/$categoriaId',
+      data: {'nombre': nombreLimpio},
+    );
+
+    if (respuesta is! Map ||
+        respuesta['id'] is! num ||
+        respuesta['nombre'] is! String) {
+      throw ApiException(
+        'La respuesta de actualización de categoría no es válida.',
+      );
+    }
+
+    final categoria = Categoria.fromJson(Map<String, dynamic>.from(respuesta));
+
+    if (categoria.id != categoriaId || categoria.nombre.trim().isEmpty) {
+      throw ApiException('El servidor devolvió una categoría no válida.');
+    }
+
+    return categoria;
   }
 }

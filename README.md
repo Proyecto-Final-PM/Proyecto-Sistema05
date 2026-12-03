@@ -685,6 +685,7 @@ Las actividades se organizaron mediante rondas de desarrollo y milestones.
 | [Contrato de la API REST](docs/api-contract.md) | Endpoints, parámetros, respuestas y reglas de comunicación |
 | [Esquema de MySQL](database/schema.sql) | Definición de tablas, relaciones y restricciones |
 | [Datos iniciales](database/seed.sql) | Datos de prueba para desarrollo |
+| [Documentación técnica del frontend](docs/frontend.md) | Arquitectura, configuración, sesión, caché, recursos del dispositivo, compilación y pruebas |
 
 ## 21. Integrantes
 

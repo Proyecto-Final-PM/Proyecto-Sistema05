@@ -1,176 +1,273 @@
-﻿# Proyecto-Sistema05
-
+﻿
 # Sistema de Recolección de Reciclables
 
 Proyecto final de la materia **Programación de Dispositivos Móviles**.
 
-## Descripción
+## 1. Descripción
 
-Sistema multiplataforma que permite a los usuarios registrar solicitudes de recolección de materiales reciclables, adjuntar evidencias fotográficas, indicar su ubicación y consultar el estado de sus solicitudes.
+Sistema multiplataforma que permite gestionar solicitudes de recolección de materiales reciclables mediante una aplicación desarrollada con Flutter, una API REST y una base de datos centralizada.
 
-Los operadores podrán administrar las solicitudes, actualizar su estado y registrar las recolecciones realizadas.
+Los usuarios pueden registrar solicitudes, indicar la ubicación de los materiales, adjuntar evidencias fotográficas y consultar el estado e historial de sus solicitudes.
 
-## Tecnologías utilizadas
+Los operadores pueden consultar las solicitudes registradas, organizar su atención, actualizar su estado, administrar las categorías de materiales y registrar las cantidades recolectadas.
 
-- **Frontend:** Flutter y Dart.
-- **Backend:** Node.js y Express.
-- **Base de datos:** MySQL.
-- **Comunicación:** API REST mediante HTTP y JSON.
-- **Autenticación:** JSON Web Tokens (JWT).
-- **Control de versiones:** Git y GitHub.
-- **Despliegue del backend:** Railway.
-- **Base de datos en producción:** MySQL alojado en Railway.
-- **Comunicación en producción:** HTTPS.
-- **Almacenamiento en producción:** Volúmenes persistentes de Railway.
+El sistema está diseñado para funcionar en Android, Web y Windows, compartiendo la información mediante un backend centralizado desplegado en Railway.
 
-## Estructura del proyecto
+## 2. Acceso al sistema
+
+| Servicio | Plataforma | Dirección |
+|---|---|---|
+| Aplicación Web | Render | https://proyecto-sistema05.onrender.com |
+| API REST | Railway | https://proyecto-sistema05-production.up.railway.app/api |
+| Estado del backend | Railway | https://proyecto-sistema05-production.up.railway.app/api/health |
+| Estado de MySQL | Railway | https://proyecto-sistema05-production.up.railway.app/api/health/db |
+
+Las aplicaciones Android, Web y Windows utilizan la misma API de producción cuando se configuran con su URL base HTTPS.
+
+La base de datos no se encuentra expuesta directamente a los clientes. Todas las operaciones se realizan mediante la API REST.
+
+## 3. Funcionalidades principales
+
+### Usuario
+
+- Registro e inicio de sesión.
+- Consulta de información del perfil.
+- Creación de solicitudes de recolección.
+- Selección de categorías de materiales.
+- Registro de ubicación geográfica.
+- Carga y consulta de evidencias fotográficas.
+- Consulta, búsqueda y filtrado de solicitudes propias.
+- Modificación y cancelación de solicitudes permitidas.
+- Consulta del estado e historial de solicitudes.
+
+### Operador
+
+- Inicio de sesión con permisos de operador.
+- Consulta de todas las solicitudes.
+- Búsqueda y filtrado de solicitudes.
+- Administración de categorías mediante la API.
+- Actualización del estado de las solicitudes.
+- Registro de cantidades recolectadas.
+- Registro y consulta de evidencias mediante la API.
+- Consulta del historial de operaciones.
+
+### Recursos de la aplicación
+
+- Captura y selección de fotografías.
+- Geolocalización.
+- Administración de permisos del dispositivo.
+- Gestos y animaciones.
+- Uso del acelerómetro en dispositivos compatibles.
+- Diseño adaptable a diferentes tamaños de pantalla.
+- Tema claro y oscuro.
+- Persistencia local de preferencias.
+- Consulta de información previamente almacenada sin conexión.
+- Restricción de operaciones de escritura cuando no existe conexión.
+
+La disponibilidad de los recursos nativos depende de la plataforma utilizada.
+
+## 4. Reglas de negocio
+
+Las solicitudes siguen el siguiente flujo de estados:
+
+```text
+solicitada → aceptada → en_recoleccion → finalizada
+```
+
+- Una solicitud pertenece al usuario que la registra.
+- Los usuarios únicamente pueden consultar sus propias solicitudes.
+- Los operadores pueden consultar todas las solicitudes.
+- Las solicitudes solo pueden modificarse o cancelarse por su propietario mientras permanezcan en estado solicitada y no estén canceladas.
+- La cancelación se registra mediante el campo cancelada, sin eliminar la solicitud ni modificar su estado original.
+- Las solicitudes canceladas no pueden modificarse ni avanzar de estado.
+- Una solicitud no puede finalizarse si no se registra una cantidad recolectada mayor que cero.
+- La cantidad recolectada se expresa en kilogramos.
+- Los cambios relevantes quedan registrados en el historial.
+- Las evidencias fotográficas requieren autenticación y permisos de acceso.
+- Las nuevas evidencias se agregan sin eliminar las fotografías anteriores.
+
+## 5. Tecnologías utilizadas
+
+| Tecnología | Función |
+|---|---|
+| Flutter | Desarrollo multiplataforma |
+| Dart | Lenguaje del frontend |
+| Node.js 24 | Entorno de ejecución del backend |
+| Express 5 | Desarrollo de la API REST |
+| MySQL 8 | Base de datos relacional |
+| mysql2 | Conexión y administración del pool de MySQL |
+| JSON Web Tokens | Autenticación |
+| bcryptjs | Protección de contraseñas |
+| express-validator | Validación de datos |
+| Multer | Recepción de evidencias fotográficas |
+| Helmet | Encabezados HTTP de seguridad |
+| express-rate-limit | Limitación de peticiones |
+| dotenv | Configuración mediante variables de entorno |
+| CORS | Control de acceso desde orígenes web |
+| Railway | Despliegue del backend y MySQL |
+| Render | Publicación de Flutter Web |
+| Git y GitHub | Control de versiones y colaboración |
+| Postman | Pruebas funcionales de la API |
+
+## 6. Arquitectura del sistema
+
+El sistema utiliza una arquitectura cliente-servidor con una API REST como intermediaria entre las aplicaciones Flutter y los recursos de almacenamiento.
+
+```mermaid
+flowchart TD
+    A[Flutter Android]
+    B[Flutter Web - Render]
+    C[Flutter Windows]
+
+    A -->|HTTPS / JSON| D
+    B -->|HTTPS / JSON| D
+    C -->|HTTPS / JSON| D
+
+    subgraph Railway
+        D[API REST - Node.js y Express]
+        E[(MySQL)]
+        F[Volumen de evidencias]
+        G[Volumen de MySQL]
+
+        D -->|Conexion privada| E
+        D -->|Archivos fotograficos| F
+        E --> G
+    end
+```
+
+### Frontend
+
+Las aplicaciones Flutter proporcionan las interfaces de usuario y operador, administran la sesión, validan los formularios, utilizan los recursos disponibles del dispositivo y realizan peticiones a la API.
+
+### Backend
+
+El backend procesa las peticiones HTTP, valida los datos, verifica la identidad y los permisos del usuario, aplica las reglas de negocio y administra las operaciones sobre MySQL y las evidencias fotográficas.
+
+Su organización interna se divide en rutas, middlewares, controladores, servicios, configuración y utilidades.
+
+### Base de datos
+
+MySQL centraliza los registros de usuarios, categorías, solicitudes, historial y evidencias.
+
+### Almacenamiento de evidencias
+
+Las fotografías se almacenan como archivos independientes. MySQL conserva sus metadatos y las relaciones con las solicitudes correspondientes.
+
+En producción, las fotografías se almacenan en un volumen persistente de Railway.
+
+## 7. Estructura del proyecto
 
 ```text
 Proyecto-Sistema05/
-├── frontend/       # Aplicación Flutter
-├── backend/        # Servidor Node.js y Express
-│   ├── scripts/    # Scripts auxiliares
+├── frontend/
+├── backend/
+│   ├── scripts/
 │   ├── src/
-│   │   ├── config/       # Configuración de base de datos
-│   │   ├── controllers/  # Controladores
-│   │   ├── middlewares/  # Autenticación, roles y errores
-│   │   ├── routes/       # Rutas de la API
-│   │   ├── services/     # Lógica de negocio
-│   │   ├── utils/        # Manejo de errores y registros seguros
+│   │   ├── config/
+│   │   ├── controllers/
+│   │   ├── middlewares/
+│   │   ├── routes/
+│   │   ├── services/
+│   │   ├── utils/
 │   │   └── app.js
-│   ├── uploads/    # Archivos subidos
+│   ├── uploads/
 │   ├── server.js
 │   ├── package.json
 │   ├── package-lock.json
-│   ├── README.md   # Documentación específica del backend
-│   └── .env.example
+│   ├── .env.example
+│   └── README.md
 ├── database/
-│   ├── schema.sql  # Creación de la base de datos y tablas
-│   └── seed.sql    # Datos iniciales de prueba
+│   ├── schema.sql
+│   └── seed.sql
 ├── docs/
-│   ├── diagramas/      # Diagramas del sistema
-│   └── api-contract.md # Contrato de comunicación de la API
-├── .github/        # Plantillas de colaboración
+│   ├── diagramas/
+│   └── api-contract.md
+├── .github/
 ├── .gitignore
 └── README.md
 ```
 
-## Requisitos previos
+| Directorio | Responsabilidad |
+|---|---|
+| frontend | Aplicación Flutter |
+| backend | API REST y lógica de negocio |
+| database | Esquema y datos iniciales |
+| docs | Documentación técnica |
+| .github | Configuración y plantillas de colaboración |
 
-Para ejecutar el proyecto localmente se necesita:
+## 8. Requisitos previos
 
-- Flutter SDK.
-- Node.js 24.
-- MySQL.
+Para ejecutar el sistema localmente se requiere:
+
 - Git.
-- Visual Studio Code u otro editor compatible.
+- Flutter SDK.
+- Node.js 24 y npm.
+- MySQL Server 8.
+- Un editor de código.
+- Chrome para la ejecución Web.
+- Android SDK para la ejecución en Android.
+- Visual Studio con herramientas de desarrollo de escritorio con C++ para Windows.
 
-## Instalación
+Postman es opcional y se utiliza para realizar pruebas de la API.
 
-### 1. Clonar el repositorio
+No es necesario instalar Docker ni XAMPP para ejecutar el backend localmente.
+
+## 9. Instalación y ejecución local
+
+### 9.1. Clonar el repositorio
 
 ```bash
-git clone URL_DEL_REPOSITORIO
+git clone https://github.com/Proyecto-Final-PM/Proyecto-Sistema05.git
 cd Proyecto-Sistema05
 ```
 
-### 2. Configurar el frontend
+### 9.2. Preparar la base de datos
 
-```bash
-cd frontend
-flutter pub get
-flutter run -d web-server --web-hostname localhost --web-port 8080
+Iniciar el servicio de MySQL y ejecutar los archivos:
+
+1. database/schema.sql
+2. database/seed.sql
+
+Desde el cliente de MySQL:
+
+```sql
+SOURCE ruta/al/proyecto/database/schema.sql;
+SOURCE ruta/al/proyecto/database/seed.sql;
 ```
 
-Abrir `http://localhost:8080` en Chrome. El origen debe estar autorizado en `CORS_ORIGIN`.
+Reemplazar las rutas por la ubicación real del repositorio.
 
-Para ejecutar en Android o Windows, seleccionar el dispositivo compatible mediante:
+El esquema crea la base de datos recoleccion_reciclables y las tablas correspondientes.
 
-```bash
-flutter devices
-```
+El archivo seed.sql proporciona datos iniciales de desarrollo. No debe ejecutarse sobre la base de datos de producción.
 
-## Configuración de la conexión con el backend (Flutter)
+### 9.3. Configurar el backend
 
-La aplicación Flutter utiliza una URL base configurable para comunicarse con la API. La configuración se encuentra centralizada en `frontend/lib/core/api_config.dart`.
-
-### URLs según el dispositivo
-
-| Plataforma | URL base |
-|---|---|
-| Web (Chrome) | `http://localhost:3000/api` |
-| Windows | `http://localhost:3000/api` |
-| Emulador Android | `http://10.0.2.2:3000/api` |
-| Celular físico | `http://IP_DE_LA_PC:3000/api` |
-
-**Celular físico:** reemplazar `IP_DE_LA_PC` por la dirección IPv4 de la computadora donde se ejecuta el backend. Ambos dispositivos deben estar conectados a la misma red Wi-Fi. También es necesario permitir las conexiones al puerto 3000 en el firewall si corresponde.
-
-### Configuración personalizada
-
-La URL también puede modificarse al ejecutar Flutter, sin cambiar el código:
-
-```bash
-flutter run --dart-define=API_BASE_URL=http://localhost:3000/api
-```
-
-Para Android físico, por ejemplo:
-
-```bash
-flutter run --dart-define=API_BASE_URL=http://192.168.1.100:3000/api
-```
-
-Reemplazar `192.168.1.100` por la IPv4 real de la computadora.
-
-### Conexión con el backend en producción
-
-El backend se encuentra desplegado en Railway y proporciona acceso a la API mediante HTTPS.
-
-URL base de producción:
-
-```text
-https://proyecto-sistema05-production.up.railway.app/api
-```
-
-Para ejecutar Flutter utilizando el backend de producción:
-
-```bash
-flutter run --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
-```
-
-Para ejecutar Flutter Web desde un origen autorizado durante el desarrollo:
-
-```bash
-flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
-```
-
-La conexión con el backend de producción no requiere que los dispositivos se encuentren en la misma red local.
-
-Los orígenes de Flutter Web deben estar autorizados mediante la variable CORS_ORIGIN del backend. El dominio definitivo de la aplicación web se incorporará cuando se complete su publicación.
-
-### Requisitos de conexión
-
-- El servidor backend debe estar ejecutándose.
-- La API debe estar disponible en el puerto configurado mediante `PORT` (3000 por defecto).
-- La ruta de verificación de conexión es `GET /api/health`.
-- La ruta `GET /api/health/db` permite comprobar la conexión con MySQL.
-- Si no se puede conectar al servidor, la aplicación muestra un mensaje de error en lugar de cerrarse.
-
-### 3. Configurar el backend
-
-Para consultar las instrucciones detalladas de instalación, configuración, inicialización de MySQL, variables de entorno, manejo de errores y recuperación del servicio, consultar la [documentación del backend](backend/README.md).
-
-Desde la raíz del proyecto:
+Desde la raíz del repositorio:
 
 ```bash
 cd backend
-npm install
+npm ci
 ```
 
-Crear el archivo `.env` a partir de `.env.example` y configurar las variables correspondientes:
+Crear el archivo .env a partir de .env.example.
+
+En PowerShell:
+
+```powershell
+if (-not (Test-Path .env)) {
+    Copy-Item .env.example .env
+}
+```
+
+Configurar las variables correspondientes a la instalación local de MySQL.
+
+Ejemplo:
 
 ```env
 PORT=3000
 NODE_ENV=development
+
 CORS_ORIGIN=http://localhost:8080,http://localhost:8081
 
 DB_HOST=localhost
@@ -185,280 +282,411 @@ DB_CONNECT_TIMEOUT=5000
 DB_MAX_IDLE=5
 DB_IDLE_TIMEOUT=60000
 
-JWT_SECRET=coloca_aqui_una_clave_segura
+JWT_SECRET=
 JWT_EXPIRES_IN=1d
 
 UPLOADS_DIR=uploads
+RATE_LIMIT_RAILWAY=false
 ```
 
-Se debe establecer una clave segura para `JWT_SECRET` y configurar los datos de acceso correspondientes a MySQL.
+Los campos DB_PASSWORD y JWT_SECRET deben configurarse con los valores correspondientes al entorno local.
 
-El pool de conexiones de MySQL permite configurar el número máximo de conexiones, el límite de peticiones en espera, el tiempo de establecimiento de conexión y la administración de conexiones inactivas.
+Para generar una clave JWT aleatoria:
 
-Cuando MySQL no está disponible, las operaciones que dependen de la base de datos devuelven un código HTTP 503. El servidor permanece activo y recupera las conexiones al restablecerse MySQL, sin necesidad de reiniciar el backend.
+```bash
+node -e "console.log(require('crypto').randomBytes(64).toString('hex'))"
+```
 
-Iniciar el servidor en modo desarrollo:
+Guardar el resultado en JWT_SECRET sin compartirlo ni incorporarlo al repositorio.
+
+### 9.4. Iniciar el backend
+
+Modo desarrollo:
 
 ```bash
 npm run dev
 ```
 
-También se puede iniciar en modo normal:
+Modo normal:
 
 ```bash
 npm start
 ```
 
-El servidor escucha en `0.0.0.0` y utiliza el puerto configurado mediante `PORT`. La API estará disponible, de forma predeterminada, en:
+El servidor escucha en 0.0.0.0 y utiliza el puerto definido mediante PORT.
 
-`http://localhost:3000`
+URL base local:
 
-Rutas de verificación:
+```text
+http://localhost:3000/api
+```
 
-- `GET http://localhost:3000/api/health`
-- `GET http://localhost:3000/api/health/db`
+Verificar el funcionamiento mediante:
 
-#### Acceso desde dispositivos en la red local
+- http://localhost:3000/api/health
+- http://localhost:3000/api/health/db
 
-| Variable | Descripción |
-|---|---|
-| `PORT` | Puerto del servidor (3000 por defecto). |
-| `NODE_ENV` | Entorno de ejecución. |
-| `CORS_ORIGIN` | Orígenes web autorizados, separados por comas. |
-| `UPLOADS_DIR` | Directorio de evidencias; las rutas relativas se resuelven desde `backend/`. |
+Ambas rutas deben responder con HTTP 200 cuando el servidor y MySQL estén disponibles.
 
-1. Conectar los dispositivos a la misma red local de confianza.
-2. Ejecutar `ipconfig` en la computadora que aloja el backend y obtener la IPv4 del adaptador Wi-Fi o Ethernet activo.
-3. Si es necesario, permitir conexiones entrantes al puerto configurado en el firewall, únicamente para la red privada de confianza.
-4. Iniciar el backend con `npm start` y utilizar la IPv4 de la computadora como dirección de la API, no `0.0.0.0` ni `localhost` desde otro dispositivo.
+Consultar la [documentación del backend](backend/README.md) para obtener instrucciones detalladas.
 
-Ejemplo de URL base: `http://192.168.0.18:3000/api`. Sustituir la IP y el puerto por los correspondientes al entorno local.
+### 9.5. Configurar Flutter
 
-Para probar Flutter Web desde la carpeta `frontend`:
+Desde la raíz del repositorio:
 
 ```bash
-flutter run -d web-server --web-hostname localhost --web-port 8080 --dart-define=API_BASE_URL=http://192.168.0.18:3000/api
+cd frontend
+flutter pub get
+flutter devices
 ```
 
-Abrir `http://localhost:8080` en Chrome. Este origen debe estar incluido en `CORS_ORIGIN`. Si se sirve Flutter Web desde otro origen, agregar su esquema, host y puerto exactos a la lista y reiniciar el backend.
+Ejecutar Flutter Web:
 
-Para comprobar la conexión, realizar peticiones a `GET /api/health`, `GET /api/health/db` y `POST /api/auth/login` utilizando la IP y el puerto del servidor.
-
-CORS proporciona permisos únicamente a los orígenes web autorizados. Los orígenes no autorizados no reciben el encabezado `Access-Control-Allow-Origin`; el navegador impide acceder a la respuesta. Postman y los clientes móviles nativos pueden realizar peticiones sin encabezado `Origin`. CORS no sustituye la autenticación JWT.
-
-No incluir el archivo `.env`, contraseñas, tokens, secretos ni fotografías en GitHub. Si se cambia `UPLOADS_DIR`, mantener el nuevo directorio fuera del control de versiones y conservar los archivos existentes. La configuración HTTP está destinada a pruebas en una red local de confianza; en producción se debe utilizar HTTPS.
-
-Se verificó el acceso mediante la IP local desde la computadora, la autenticación, CORS (incluida la petición preflight), la integración con Flutter Web y la carga y consulta de evidencias. La comprobación desde un dispositivo móvil físico permanece pendiente.
-
-### 4. Configurar la base de datos
-
-Los archivos de la base de datos se encuentran en `database/`.
-
-- `schema.sql`: crea la base de datos `recoleccion_reciclables` y sus tablas.
-- `seed.sql`: inserta datos iniciales y cuentas de prueba.
-
-Para preparar la base de datos, ejecutar los scripts en este orden desde MySQL:
-
-```sql
-SOURCE ruta/al/proyecto/database/schema.sql;
-SOURCE ruta/al/proyecto/database/seed.sql;
+```bash
+flutter run -d chrome --web-port=8080 --dart-define=API_BASE_URL=http://localhost:3000/api
 ```
 
-El esquema contiene las siguientes tablas:
+Ejecutar Flutter en Windows:
+
+```bash
+flutter run -d windows --dart-define=API_BASE_URL=http://localhost:3000/api
+```
+
+Ejecutar Flutter en Android:
+
+```bash
+flutter run -d ID_DISPOSITIVO --dart-define=API_BASE_URL=http://10.0.2.2:3000/api
+```
+
+El último ejemplo corresponde a un emulador Android. Para un dispositivo físico debe utilizarse la dirección IPv4 de la computadora que ejecuta el backend.
+
+## 10. Configuración de la comunicación
+
+La URL base de la API puede establecerse mediante API_BASE_URL sin modificar el código fuente de Flutter.
+
+### 10.1. Entorno local
+
+| Plataforma | URL base |
+|---|---|
+| Flutter Web | http://localhost:3000/api |
+| Windows | http://localhost:3000/api |
+| Emulador Android | http://10.0.2.2:3000/api |
+| Dispositivo físico | http://IP_DE_LA_PC:3000/api |
+
+Para utilizar un dispositivo físico:
+
+1. Conectar la computadora y el dispositivo a la misma red local de confianza.
+2. Ejecutar ipconfig para obtener la dirección IPv4 de la computadora.
+3. Iniciar el backend.
+4. Permitir el acceso al puerto correspondiente en el firewall, si es necesario.
+5. Configurar API_BASE_URL con la dirección obtenida.
+
+Los orígenes utilizados por Flutter Web deben estar incluidos en CORS_ORIGIN.
+
+### 10.2. Entorno de producción
+
+Todas las plataformas utilizan la siguiente URL base:
+
+```text
+https://proyecto-sistema05-production.up.railway.app/api
+```
+
+Para ejecutar Flutter utilizando el backend de producción:
+
+```bash
+flutter run --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+Para ejecutar Flutter Web desde un origen local autorizado:
+
+```bash
+flutter run -d chrome --web-port=8080 --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+La conexión con el backend de producción no requiere que los dispositivos se encuentren en la misma red local.
+
+## 11. Compilación de las aplicaciones
+
+Los siguientes comandos permiten generar compilaciones utilizando la API de producción.
+
+### Android
+
+```bash
+flutter build apk --release --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+### Web
+
+```bash
+flutter build web --release --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+### Windows
+
+```bash
+flutter build windows --release --dart-define=API_BASE_URL=https://proyecto-sistema05-production.up.railway.app/api
+```
+
+Las compilaciones deben verificarse en sus plataformas correspondientes antes de distribuirse.
+
+## 12. Base de datos
+
+El sistema utiliza la base de datos recoleccion_reciclables.
 
 | Tabla | Descripción |
 |---|---|
-| `usuarios` | Cuentas, hashes de contraseñas mediante bcrypt y roles. |
-| `categorias` | Tipos de materiales reciclables. |
-| `solicitudes` | Solicitudes de recolección, ubicación y estado. |
-| `evidencias` | Archivos asociados a las solicitudes. |
-| `historial` | Registro de acciones y cambios de estado. |
+| usuarios | Cuentas, hashes de contraseñas y roles |
+| categorias | Clasificación de materiales reciclables |
+| solicitudes | Solicitudes, ubicación, estado y cantidad recolectada |
+| historial | Registro de acciones y cambios de estado |
+| evidencias | Metadatos de fotografías asociadas a las solicitudes |
 
-El archivo `seed.sql` incluye dos cuentas de prueba (usuario y operador), cuatro categorías de materiales y cuatro solicitudes de ejemplo.
+Las relaciones y restricciones se encuentran definidas en database/schema.sql.
 
-### 5. Endpoints implementados
+En producción, MySQL se encuentra alojado en Railway y utiliza almacenamiento persistente.
 
-Entre los endpoints implementados del backend se encuentran los siguientes:
+El backend accede a MySQL mediante una conexión privada y una cuenta con privilegios restringidos.
 
-| Método | Ruta | Descripción | Acceso |
-|---|---|---|---|
-| GET | `/api/health` | Verificar el estado del servidor. | Público |
-| GET | `/api/health/db` | Verificar la conexión con MySQL. | Público |
-| POST | `/api/auth/registro` | Registrar un usuario. | Público |
-| POST | `/api/auth/login` | Iniciar sesión y obtener un JWT. | Público |
-| GET | `/api/auth/me` | Consultar los datos del usuario autenticado. | Autenticado |
+## 13. API REST
 
-La autenticación utiliza JWT mediante el encabezado:
+La API proporciona 19 endpoints funcionales.
+
+| Método | Ruta | Acceso |
+|---|---|---|
+| GET | /api/health | Público |
+| GET | /api/health/db | Público |
+| POST | /api/auth/registro | Público |
+| POST | /api/auth/login | Público |
+| GET | /api/auth/me | Autenticado |
+| GET | /api/categorias | Autenticado |
+| GET | /api/categorias/:id | Autenticado |
+| POST | /api/categorias | Operador |
+| PUT | /api/categorias/:id | Operador |
+| POST | /api/solicitudes | Usuario |
+| GET | /api/solicitudes | Autenticado |
+| GET | /api/solicitudes/:id | Propietario u operador |
+| PUT | /api/solicitudes/:id | Propietario |
+| PATCH | /api/solicitudes/:id/cancelar | Propietario |
+| PATCH | /api/solicitudes/:id/estado | Operador |
+| GET | /api/solicitudes/:id/historial | Propietario u operador |
+| POST | /api/solicitudes/:id/evidencias | Propietario u operador |
+| GET | /api/solicitudes/:id/evidencias | Propietario u operador |
+| GET | /api/evidencias/:id/archivo | Propietario u operador |
+
+Las operaciones están sujetas a las validaciones y reglas de negocio correspondientes.
+
+Los endpoints protegidos requieren el encabezado:
 
 ```http
 Authorization: Bearer TOKEN_JWT
 ```
 
-El registro público asigna el rol `usuario`. Las cuentas de operador se preparan mediante el script de datos iniciales.
+Para consultar los parámetros, estructuras JSON, permisos, respuestas y errores de cada endpoint, revisar el [contrato de la API REST](docs/api-contract.md).
 
-### 6. Documentación de la API
+## 14. Autenticación y seguridad
 
-El archivo `docs/api-contract.md` contiene el contrato de comunicación entre Flutter y el backend.
+El sistema utiliza autenticación mediante JSON Web Tokens.
 
-En él se describen las rutas previstas para los módulos de:
+El registro público asigna exclusivamente el rol usuario. Las cuentas de operador se administran de forma controlada.
 
-- Autenticación y usuarios.
-- Categorías de materiales.
-- Solicitudes de recolección.
-- Cambios de estado.
-- Historial.
-- Evidencias fotográficas.
+El backend incorpora las siguientes medidas:
 
-**Importante:** el contrato define las especificaciones de comunicación del sistema. Para conocer las rutas disponibles actualmente, consultar las secciones de endpoints de este README y el código del backend.
+- Contraseñas almacenadas mediante hashes bcrypt.
+- Tokens JWT firmados mediante HS256.
+- Expiración de tokens configurable.
+- Validación de identidad y rol vigente contra MySQL.
+- Autorización por roles y propiedad de las solicitudes.
+- Encabezados HTTP de seguridad mediante Helmet.
+- Restricción de orígenes web mediante CORS.
+- Limitación de peticiones mediante express-rate-limit.
+- Validación de datos y archivos recibidos.
+- Acceso privado a evidencias fotográficas.
+- Manejo centralizado de errores.
+- Deshabilitación de rutas de prueba en producción.
+- Conexión HTTPS en producción.
+- Cuenta MySQL con privilegios mínimos.
 
-## Organización del trabajo
+### Límites de peticiones
 
-El desarrollo se realiza mediante ramas independientes.
+| Operación | Límite | Periodo |
+|---|---|---|
+| Inicio de sesión | 10 intentos fallidos por IP | 15 minutos |
+| Registro | 5 peticiones por IP | 60 minutos |
+| Carga de evidencias | 20 peticiones por usuario | 15 minutos |
 
-1. Crear un Issue para la actividad.
-2. Crear una rama desde `main`.
-3. Implementar y probar los cambios.
-4. Realizar commits descriptivos.
-5. Crear un Pull Request.
-6. Solicitar revisión de otro integrante antes de integrar los cambios.
+Al superar los límites establecidos, la API responde con HTTP 429.
 
-No se desarrolla directamente sobre `main`.
+Los contadores se almacenan en memoria y se reinician cuando se reinicia el backend.
 
-## Estado actual
+Las credenciales, contraseñas y claves secretas se administran mediante variables de entorno y no deben incluirse en GitHub.
 
-El proyecto cuenta con la estructura principal del frontend, backend y base de datos.
+## 15. Evidencias fotográficas
 
-- Aplicación Flutter con pantallas de autenticación, navegación y perfil.
-- Preferencia de tema claro y oscuro con persistencia local.
-- Servidor Node.js y Express configurado.
-- Conexión con MySQL mediante un pool de conexiones.
-- Esquema de base de datos con cinco tablas y relaciones.
-- Datos iniciales de prueba para usuarios, categorías y solicitudes.
-- Autenticación mediante registro, inicio de sesión y consulta del usuario actual.
-- Middleware de autenticación, autorización por roles y manejo de errores.
-- Contrato de API y documentación técnica.
+Las fotografías se reciben mediante multipart/form-data utilizando el campo imagen.
 
-El backend incluye los módulos de categorías, solicitudes, historial y evidencias. La integración de los recursos móviles continúa en desarrollo.
+Características:
 
-- Acceso al backend mediante red local, con puerto, orígenes CORS y almacenamiento de evidencias configurables.
+- Una fotografía por petición.
+- Formatos JPEG, PNG y WebP.
+- Tamaño máximo de 5 MB.
+- Validación mediante firmas binarias.
+- Nombres únicos generados mediante UUID.
+- Registro de metadatos en MySQL.
+- Acceso protegido mediante JWT.
+- Conservación de las evidencias previamente registradas.
 
-- Pool de conexiones MySQL configurable, con límites de conexiones, peticiones en espera y tiempos de establecimiento de conexión.
-- Manejo centralizado de errores de disponibilidad de MySQL mediante respuestas HTTP 503.
-- Registros de errores controlados para evitar la exposición de contraseñas, tokens, secretos y detalles internos del servidor.
-- Recuperación de las conexiones con MySQL sin necesidad de reiniciar el backend.
-- Documentación específica del backend con instrucciones de instalación, configuración, inicialización de la base de datos y solución de problemas.
+El propietario puede agregar evidencias mientras su solicitud permanezca en estado solicitada y no esté cancelada.
 
-- Backend desplegado en Railway y disponible mediante un dominio público HTTPS.
-- Base de datos MySQL centralizada en Railway.
-- Conexión entre el backend y MySQL configurada mediante referencias internas de Railway.
-- Volúmenes independientes para la base de datos y el almacenamiento de evidencias fotográficas.
-- Variables de entorno de producción administradas desde Railway.
-- Rutas auxiliares de desarrollo deshabilitadas en producción.
+El operador puede agregar evidencias a solicitudes no canceladas.
 
-### Pruebas de robustez del backend
+El almacenamiento depende del entorno:
 
-Se realizaron 24 pruebas funcionales mediante Postman y PowerShell, distribuidas en cuatro bloques:
+| Entorno | Directorio |
+|---|---|
+| Desarrollo local | backend/uploads |
+| Producción | /data/uploads |
 
-| Bloque | Pruebas exitosas |
-|---|---:|
+En producción, el directorio se encuentra dentro de un volumen persistente de Railway.
+
+Los archivos no se publican directamente. Su consulta se realiza mediante un endpoint autenticado que verifica los permisos correspondientes.
+
+## 16. Funcionamiento sin conexión
+
+La aplicación Flutter permite consultar información previamente almacenada cuando no existe conexión con el backend.
+
+El almacenamiento local contempla información como solicitudes, categorías, historial y metadatos de evidencias.
+
+Las fotografías no se consideran disponibles sin conexión únicamente por contar con sus metadatos almacenados.
+
+Las operaciones de escritura requieren conexión con el backend. La aplicación restringe dichas operaciones cuando identifica una indisponibilidad del servicio.
+
+Cuando una operación tiene un resultado incierto, debe verificarse la información registrada antes de autorizar un nuevo intento, evitando reenvíos automáticos que puedan generar duplicados.
+
+MySQL continúa siendo la fuente central de información del sistema.
+
+## 17. Despliegue en producción
+
+### Backend y base de datos
+
+El backend se encuentra desplegado en Railway mediante un servicio conectado al repositorio de GitHub.
+
+Configuración general:
+
+| Parámetro | Configuración |
+|---|---|
+| Rama de despliegue | main |
+| Directorio raíz | /backend |
+| Comando de inicio | npm start |
+| Entorno | production |
+| Puerto | Proporcionado por Railway |
+| Healthcheck | /api/health |
+| Base de datos | MySQL en Railway |
+| Conexión a MySQL | Red privada |
+| Volumen de evidencias | /data |
+| Directorio de evidencias | /data/uploads |
+
+Las variables de entorno se administran desde Railway.
+
+El backend y MySQL utilizan volúmenes independientes para conservar sus respectivos datos.
+
+### Flutter Web
+
+La aplicación Web se encuentra publicada en Render:
+
+https://proyecto-sistema05.onrender.com
+
+Este origen se encuentra autorizado en la configuración CORS del backend.
+
+Los clientes Web, Android y Windows utilizan la API centralizada mediante HTTPS cuando se configuran para producción.
+
+Para consultar el procedimiento detallado de configuración y despliegue, revisar la [documentación del backend](backend/README.md).
+
+## 18. Pruebas realizadas
+
+Durante el desarrollo se realizaron pruebas funcionales, de seguridad, disponibilidad, recuperación e integración mediante Postman, PowerShell, consultas a MySQL y la aplicación Flutter.
+
+### Pruebas del backend
+
+| Bloque | Resultado reportado |
+|---|---|
+| Categorías | 15 comprobaciones realizadas |
+| Evidencias fotográficas | 36 comprobaciones realizadas |
+| Robustez y recuperación | 24/24 aprobadas |
+| Despliegue inicial en Railway | 8/8 aprobadas |
+| Seguridad y configuración final | 94 comprobaciones aprobadas |
+| Pruebas integrales de producción | 8/8 grupos aprobados |
+
+Las cifras corresponden a diferentes etapas del desarrollo y pueden incluir comprobaciones repetidas. No representan un conjunto único de pruebas automatizadas.
+
+### Pruebas de robustez
+
+| Bloque | Resultado |
+|---|---|
 | Funcionamiento normal | 6/6 |
 | Manejo de errores y permisos | 6/6 |
 | Indisponibilidad de MySQL | 6/6 |
 | Recuperación del servicio | 6/6 |
-| **Total** | **24/24** |
+| Total | 24/24 |
 
-Se comprobó que el servidor permanece activo durante la interrupción de MySQL, devuelve respuestas HTTP 503 en las operaciones que requieren acceso a la base de datos y recupera su funcionamiento cuando MySQL vuelve a estar disponible.
+Se comprobó que el backend permanece activo durante una interrupción de MySQL, devuelve HTTP 503 en las operaciones dependientes de la base de datos y recupera su funcionamiento cuando se restablece el servicio.
 
-También se verificó que el proceso del backend conserva el mismo PID durante la interrupción y recuperación, que las operaciones de escritura vuelven a funcionar y que los registros de errores no exponen información sensible durante las pruebas realizadas.
+### Pruebas integrales en producción
 
-Las pruebas no incluyen escenarios de estrés o saturación del pool de conexiones.
-
-### Pruebas iniciales del backend en producción
-
-Se realizó el despliegue del backend en Railway y se verificó su funcionamiento mediante Postman y consultas a MySQL.
-
-| Prueba | Resultado |
+| Grupo | Resultado |
 |---|---|
-| Acceso público mediante HTTPS | Exitoso |
-| Verificación de la conexión con MySQL | Exitoso |
-| Rutas de desarrollo deshabilitadas | Exitoso |
-| Registro de usuario | Exitoso |
-| Verificación del usuario registrado en MySQL | Exitoso |
-| Inicio de sesión y generación de JWT | Exitoso |
-| Consulta de categorías | Exitoso |
-| Consulta de solicitudes | Exitoso |
-| **Total** | **8/8** |
+| Autenticación | Aprobado |
+| Protección de solicitudes ajenas | Aprobado |
+| Creación de categorías | Aprobado |
+| Consulta de solicitudes canceladas | Aprobado |
+| Rechazo de cantidades recolectadas inválidas | Aprobado |
+| Finalización e historial | Aprobado |
+| Carga de evidencias como operador | Aprobado |
+| Consulta de evidencias y archivos | Aprobado |
 
-Los resultados confirman el funcionamiento básico de la API en producción y la comunicación con la base de datos centralizada.
+### Pruebas de Flutter
 
-La validación de persistencia de fotografías después de un redespliegue, las pruebas integrales de la API, la revisión final de seguridad y la integración con las plataformas de Flutter se realizarán en las actividades correspondientes de la cuarta ronda.
+Desde el directorio frontend:
 
-Para consultar la configuración detallada del despliegue, revisar la [documentación del backend](backend/README.md).
+```bash
+flutter analyze
+flutter test
+```
 
-## Categorías y evidencias fotográficas
+Las pruebas específicas de Android, Web y Windows se documentan mediante las evidencias correspondientes a cada plataforma.
 
-### Endpoints de categorías
+### Alcance de las pruebas
 
-| Método | Ruta | Permisos |
-|---|---|---|
-| GET | `/api/categorias` | Usuario autenticado |
-| GET | `/api/categorias/:id` | Usuario autenticado |
-| POST | `/api/categorias` | Operador |
-| PUT | `/api/categorias/:id` | Operador |
+Las comprobaciones realizadas permiten verificar las funcionalidades y reglas de negocio evaluadas.
 
-Los nombres de las categorías son obligatorios, admiten hasta 80 caracteres y no pueden estar duplicados.
+No constituyen una auditoría exhaustiva de seguridad ni incluyen pruebas de estrés, saturación del pool o escalamiento distribuido.
 
-### Endpoints de evidencias
+## 19. Organización del trabajo
 
-| Método | Ruta |
+El desarrollo del proyecto se realizó mediante Git y GitHub.
+
+Flujo de trabajo:
+
+1. Creación de Issues.
+2. Asignación de actividades.
+3. Creación de ramas independientes.
+4. Implementación y pruebas.
+5. Commits descriptivos.
+6. Creación de Pull Requests.
+7. Revisión por otro integrante.
+8. Integración de cambios en main.
+
+Las actividades se organizaron mediante rondas de desarrollo y milestones.
+
+## 20. Documentación técnica
+
+| Documento | Contenido |
 |---|---|
-| POST | `/api/solicitudes/:id/evidencias` |
-| GET | `/api/solicitudes/:id/evidencias` |
-| GET | `/api/evidencias/:id/archivo` |
+| [README del backend](backend/README.md) | Instalación, arquitectura, configuración, seguridad, despliegue y pruebas |
+| [Contrato de la API REST](docs/api-contract.md) | Endpoints, parámetros, respuestas y reglas de comunicación |
+| [Esquema de MySQL](database/schema.sql) | Definición de tablas, relaciones y restricciones |
+| [Datos iniciales](database/seed.sql) | Datos de prueba para desarrollo |
 
-### Carga de fotografías
-
-- Formato de petición: `multipart/form-data`.
-- Nombre del campo: `imagen`.
-- Formatos permitidos: JPEG, PNG y WebP.
-- Tamaño máximo: 5 MB.
-- Una fotografía por petición.
-- Validación mediante firmas binarias.
-- Nombres únicos generados mediante UUID.
-- Almacenamiento local configurable mediante `UPLOADS_DIR` (por defecto, `backend/uploads/`).
-- Registro de metadatos en MySQL.
-
-La carpeta de almacenamiento se crea automáticamente cuando es necesario. El directorio predeterminado está excluido del control de versiones mediante `.gitignore`.
-
-Las fotografías no son públicas. Para consultarlas se requiere un token JWT y permisos sobre la solicitud correspondiente.
-
-El propietario puede agregar evidencias únicamente cuando la solicitud está en estado `solicitada`. El operador puede agregar evidencias a solicitudes no canceladas.
-
-### Pruebas realizadas
-
-Se realizaron 15 comprobaciones de categorías y 36 comprobaciones de evidencias fotográficas mediante Postman, MySQL y el sistema de archivos.
-
-Se verificaron las operaciones exitosas, validaciones, permisos por rol, formatos de imagen, tamaño máximo, protección de archivos y persistencia después de reiniciar el servidor.
-
-## Seguridad del sistema
-
-El backend incorpora las siguientes medidas de seguridad:
-
-- Autenticación mediante JWT con algoritmo HS256 y expiración.
-- Validación de identidad y roles contra la base de datos.
-- Almacenamiento de contraseñas mediante bcrypt.
-- Limitación de intentos de autenticación, registros y carga de evidencias.
-- Encabezados HTTP de seguridad mediante Helmet.
-- Configuración de CORS mediante orígenes autorizados.
-- Acceso privado a las evidencias fotográficas.
-- Validación del formato y tamaño de archivos.
-- Manejo controlado de errores sin exposición de información interna.
-- Conexión privada a MySQL en Railway mediante un usuario con privilegios mínimos.
-- Deshabilitación de rutas y herramientas de prueba en producción.
-
-Las credenciales se administran mediante variables de entorno y no deben incluirse en el repositorio.
-
-## Integrantes
+## 21. Integrantes
 
 - Tania Paola Garcia Meza
 - Lorenzo Antonio Pacheco Leyva

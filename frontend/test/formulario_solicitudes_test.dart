@@ -1056,7 +1056,10 @@ void main() {
 
         expect(find.text('Reintentar fotografía'), findsOneWidget);
 
-        expect(find.textContaining('La solicitud ya fue creada'), findsWidgets);
+        expect(
+          find.textContaining('La solicitud ya fue guardada'),
+          findsWidgets,
+        );
 
         // Los datos y la fotografia deben conservarse.
         comprobarCamposConservados(tester);

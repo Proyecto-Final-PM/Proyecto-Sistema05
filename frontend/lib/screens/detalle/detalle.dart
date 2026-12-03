@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+
 import '../../../widgets/barra_progreso.dart';
 import '../../../widgets/indicadores_animados.dart';
 
@@ -7,9 +8,16 @@ import '../../../models/evidencia.dart';
 import '../../../models/enums.dart';
 import '../../../providers/auth_provider.dart';
 import '../../../providers/solicitud_provider.dart';
+
 import 'package:url_launcher/url_launcher.dart';
+
 import '../../services/conectividad_service.dart';
 import '../../services/api_service.dart';
+
+import 'package:flutter/foundation.dart';
+import 'package:image_picker/image_picker.dart';
+
+import '../../services/imagen_service.dart';
 
 class DetalleScreen extends StatefulWidget {
   const DetalleScreen({
@@ -34,6 +42,10 @@ class _DetalleScreenState extends State<DetalleScreen> {
   bool _consultaIniciada = false;
   // ISSUE #41: Evitar comprobaciones simultáneas.
   bool _revisandoCancelacion = false;
+
+  // Control de carga de evidencias del operador.
+  final ImagenService _imagenService = ImagenService();
+  bool _procesandoEvidencia = false;
 
   @override
   void initState() {
@@ -164,14 +176,10 @@ class _DetalleScreenState extends State<DetalleScreen> {
   }
 
   Future<void> _abrirMapa(double latitud, double longitud) async {
-    final uri = Uri.https(
-      'www.google.com',
-      '/maps/search/',
-      {
-        'api': '1',
-        'query': '$latitud,$longitud',
-      },
-    );
+    final uri = Uri.https('www.google.com', '/maps/search/', {
+      'api': '1',
+      'query': '$latitud,$longitud',
+    });
 
     try {
       final abierto = await launchUrl(
@@ -181,18 +189,14 @@ class _DetalleScreenState extends State<DetalleScreen> {
 
       if (!abierto && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('No se pudo abrir Google Maps.'),
-          ),
+          const SnackBar(content: Text('No se pudo abrir Google Maps.')),
         );
       }
     } catch (_) {
       if (!mounted) return;
 
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Ocurrió un error al abrir el mapa.'),
-        ),
+        const SnackBar(content: Text('Ocurrió un error al abrir el mapa.')),
       );
     }
   }
@@ -904,6 +908,238 @@ class _DetalleScreenState extends State<DetalleScreen> {
     );
   }
 
+  // Verificar que el operador pueda adjuntar evidencias.
+  bool _puedeAdjuntarEvidencia(SolicitudProvider provider, int id) {
+    final usuario = context.read<AuthProvider>().usuario;
+    final solicitud = provider.solicitudSeleccionada;
+
+    return usuario != null &&
+        usuario.rol == RolUsuario.operador &&
+        solicitud != null &&
+        solicitud.id == id &&
+        _solicitudId == id &&
+        !solicitud.cancelada &&
+        !provider.detalleDesdeCache &&
+        !provider.cargandoDetalle &&
+        provider.errorDetalle == null &&
+        !provider.escribiendo;
+  }
+
+  // Seleccionar y adjuntar una evidencia como operador.
+  Future<void> _adjuntarEvidencia(SolicitudProvider provider) async {
+    final id = _solicitudId;
+
+    if (id == null ||
+        _procesandoEvidencia ||
+        !_puedeAdjuntarEvidencia(provider, id)) {
+      return;
+    }
+
+    if (!_verificarConexionEscritura()) return;
+
+    final auth = context.read<AuthProvider>();
+    final versionSesion = auth.versionSesion;
+
+    bool contextoVigente() =>
+        mounted && _solicitudId == id && auth.versionSesion == versionSesion;
+
+    setState(() => _procesandoEvidencia = true);
+
+    try {
+      // Revisar una carga anterior cuyo resultado sea incierto.
+      if (provider.evidenciaIncierta(id)) {
+        final evidencias = await provider.consultarEvidenciasConfirmadas(id);
+
+        if (!mounted || !contextoVigente()) return;
+
+        final registros = evidencias.isEmpty
+            ? 'No hay evidencias registradas.'
+            : evidencias.map((e) => 'Evidencia #${e.id}').join('\n');
+
+        final autorizado = await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => AlertDialog(
+            title: const Text('Comprobar evidencias'),
+            content: SingleChildScrollView(
+              child: Text(
+                'No se pudo confirmar la carga anterior.\n\n'
+                '$registros\n\n'
+                'Revisa las evidencias antes de autorizar '
+                'otro intento. Repetir la carga podría '
+                'generar fotografías duplicadas.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(dialogContext, false),
+                child: const Text('Cerrar'),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(dialogContext, true),
+                child: const Text('Autorizar reintento'),
+              ),
+            ],
+          ),
+        );
+
+        if (!mounted || !contextoVigente() || autorizado != true) return;
+
+        if (!_verificarConexionEscritura() ||
+            !_puedeAdjuntarEvidencia(provider, id)) {
+          return;
+        }
+
+        final resuelta = provider.resolverEvidenciaIncierta(
+          id,
+          confirmadoPorUsuario: true,
+        );
+
+        if (resuelta) {
+          await provider.cargarEvidencias(id);
+
+          if (!mounted || !contextoVigente()) return;
+
+          _mostrarAvisoEscritura(
+            'Reintento autorizado. Puedes seleccionar '
+            'una fotografía nuevamente.',
+          );
+        } else {
+          _mostrarAvisoEscritura('No se pudo autorizar el reintento.');
+        }
+
+        // No reenviar automáticamente la fotografía.
+        return;
+      }
+
+      // La cámara nativa no está habilitada en Windows.
+      final permiteCamara =
+          kIsWeb ||
+          defaultTargetPlatform == TargetPlatform.android ||
+          defaultTargetPlatform == TargetPlatform.iOS;
+
+      final origen = await showDialog<ImageSource>(
+        context: context,
+        builder: (dialogContext) => SimpleDialog(
+          title: const Text('Adjuntar evidencia'),
+          children: [
+            if (permiteCamara)
+              SimpleDialogOption(
+                onPressed: () =>
+                    Navigator.pop(dialogContext, ImageSource.camera),
+                child: const ListTile(
+                  leading: Icon(Icons.camera_alt_outlined),
+                  title: Text('Tomar fotografía'),
+                ),
+              ),
+            SimpleDialogOption(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, ImageSource.gallery),
+              child: const ListTile(
+                leading: Icon(Icons.photo_library_outlined),
+                title: Text('Seleccionar imagen'),
+              ),
+            ),
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancelar'),
+            ),
+          ],
+        ),
+      );
+
+      if (!mounted || !contextoVigente() || origen == null) return;
+
+      final imagen = origen == ImageSource.camera
+          ? await _imagenService.tomarFotografia()
+          : await _imagenService.seleccionarGaleria();
+
+      if (!mounted || !contextoVigente() || imagen == null) return;
+
+      // Confirmar la fotografía antes de enviarla.
+      final bytes = await imagen.readAsBytes();
+
+      if (!mounted || !contextoVigente()) return;
+
+      if (bytes.isEmpty || bytes.length > 5 * 1024 * 1024) {
+        _mostrarAvisoEscritura('Selecciona una imagen válida de máximo 5 MB.');
+        return;
+      }
+
+      final confirmar = await showDialog<bool>(
+        context: context,
+        builder: (dialogContext) => AlertDialog(
+          title: const Text('Confirmar evidencia'),
+          content: SizedBox(
+            width: 350,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Image.memory(
+                    bytes,
+                    height: 220,
+                    fit: BoxFit.contain,
+                    errorBuilder: (context, error, stackTrace) =>
+                        const Text('No se pudo mostrar la vista previa.'),
+                  ),
+                  const SizedBox(height: 12),
+                  Text(imagen.name),
+                  const SizedBox(height: 8),
+                  Text('Solicitud #$id'),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext, false),
+              child: const Text('Cancelar'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(dialogContext, true),
+              child: const Text('Subir evidencia'),
+            ),
+          ],
+        ),
+      );
+
+      if (!contextoVigente() || confirmar != true) return;
+
+      // Comprobar nuevamente permisos y conexión.
+      if (!_verificarConexionEscritura() ||
+          !_puedeAdjuntarEvidencia(provider, id)) {
+        return;
+      }
+
+      final resultado = await provider.subirEvidencia(
+        solicitudId: id,
+        imagen: imagen,
+      );
+
+      if (!contextoVigente()) return;
+
+      if (resultado) {
+        _mostrarAvisoEscritura('Evidencia registrada correctamente.');
+      } else {
+        _mostrarAvisoEscritura(
+          provider.errorEscritura?.message ?? 'No se pudo subir la evidencia.',
+        );
+      }
+    } on ApiException catch (error) {
+      if (contextoVigente()) {
+        _mostrarAvisoEscritura(error.message);
+      }
+    } catch (_) {
+      if (contextoVigente()) {
+        _mostrarAvisoEscritura('No se pudo seleccionar o subir la fotografía.');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _procesandoEvidencia = false);
+      }
+    }
+  }
+
   Widget _construirEvidencias(SolicitudProvider provider) {
     if (provider.cargandoEvidencias) {
       return const Padding(
@@ -1339,10 +1575,8 @@ class _DetalleScreenState extends State<DetalleScreen> {
                       Align(
                         alignment: Alignment.centerLeft,
                         child: TextButton.icon(
-                          onPressed: () => _abrirMapa(
-                            solicitud.latitud,
-                            solicitud.longitud,
-                          ),
+                          onPressed: () =>
+                              _abrirMapa(solicitud.latitud, solicitud.longitud),
                           icon: const Icon(Icons.map_outlined),
                           label: const Text('Ver en el mapa'),
                         ),
@@ -1385,6 +1619,55 @@ class _DetalleScreenState extends State<DetalleScreen> {
                       const Divider(height: 28),
 
                       _construirEvidencias(provider),
+                      // Permitir al operador adjuntar evidencias.
+                      if (usuario.rol == RolUsuario.operador &&
+                          !solicitud.cancelada) ...[
+                        const SizedBox(height: 16),
+
+                        if (provider.evidenciaIncierta(solicitud.id))
+                          const Padding(
+                            padding: EdgeInsets.only(bottom: 12),
+                            child: Text(
+                              'Existe una carga de evidencia sin confirmar. '
+                              'Comprueba los registros antes de reintentar.',
+                            ),
+                          ),
+
+                        SizedBox(
+                          width: double.infinity,
+                          child: OutlinedButton.icon(
+                            onPressed:
+                                _procesandoEvidencia ||
+                                    provider.cargandoEvidencias ||
+                                    context
+                                            .watch<ConectividadService?>()
+                                            ?.avisoEscritura !=
+                                        null ||
+                                    !_puedeAdjuntarEvidencia(
+                                      provider,
+                                      solicitud.id,
+                                    )
+                                ? null
+                                : () => _adjuntarEvidencia(provider),
+
+                            icon: _procesandoEvidencia
+                                ? const IndicadorCargaAnimado(compacto: true)
+                                : Icon(
+                                    provider.evidenciaIncierta(solicitud.id)
+                                        ? Icons.fact_check_outlined
+                                        : Icons.add_a_photo_outlined,
+                                  ),
+
+                            label: Text(
+                              _procesandoEvidencia
+                                  ? 'Procesando evidencia...'
+                                  : provider.evidenciaIncierta(solicitud.id)
+                                  ? 'Comprobar evidencias'
+                                  : 'Adjuntar evidencia',
+                            ),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),
@@ -1561,7 +1844,8 @@ class _DetalleScreenState extends State<DetalleScreen> {
         ],
       ),
       body: Consumer<SolicitudProvider>(
-        builder: (context, provider, child) => _construirCuerpoDetalle(provider),
+        builder: (context, provider, child) =>
+            _construirCuerpoDetalle(provider),
       ),
     );
   }

@@ -1128,10 +1128,7 @@ class _PanelOperadorState extends State<_PanelOperador> {
         ...EstadoSolicitud.values.map(
           (est) => DropdownMenuItem<EstadoSolicitud?>(
             value: est,
-            child: Text(
-              _etiquetaEstado(est),
-              overflow: TextOverflow.ellipsis,
-            ),
+            child: Text(_etiquetaEstado(est), overflow: TextOverflow.ellipsis),
           ),
         ),
       ],
@@ -1156,17 +1153,11 @@ class _PanelOperadorState extends State<_PanelOperador> {
             : null,
       ),
       items: [
-        const DropdownMenuItem<int?>(
-          value: null,
-          child: Text('Todas'),
-        ),
+        const DropdownMenuItem<int?>(value: null, child: Text('Todas')),
         ..._categorias.map(
           (cat) => DropdownMenuItem<int?>(
             value: cat.id,
-            child: Text(
-              cat.nombre,
-              overflow: TextOverflow.ellipsis,
-            ),
+            child: Text(cat.nombre, overflow: TextOverflow.ellipsis),
           ),
         ),
       ],
@@ -1210,7 +1201,8 @@ class _PanelOperadorState extends State<_PanelOperador> {
     }
 
     return FilledButton(
-      onPressed: _procesandoAccion ||
+      onPressed:
+          _procesandoAccion ||
               _recuperandoConexion ||
               _estadoListado.sinConexion ||
               _errorMensaje != null
@@ -1247,9 +1239,8 @@ class _PanelOperadorState extends State<_PanelOperador> {
           child: Card(
             key: ValueKey('solicitud_${s.id}'),
             color: seleccionada
-                ? Theme.of(context).colorScheme.secondaryContainer.withValues(
-                      alpha: 0.35,
-                    )
+                ? Theme.of(context).colorScheme.secondaryContainer
+                      .withValues(alpha: 0.35)
                 : null,
             child: InkWell(
               borderRadius: BorderRadius.circular(12),
@@ -1291,7 +1282,9 @@ class _PanelOperadorState extends State<_PanelOperador> {
                                   '(${_etiquetaEstado(s.estado)})',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: Theme.of(context).textTheme.titleMedium,
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
@@ -1327,83 +1320,96 @@ class _PanelOperadorState extends State<_PanelOperador> {
 
   Widget _construirPanelHistorial(BuildContext context) {
     final seleccionada = _solicitudSeleccionada;
+
     if (seleccionada == null) {
       return const SizedBox.shrink();
     }
 
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Text(
-          'Historial de solicitud #${seleccionada.id}',
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.titleMedium,
-        ),
-        const SizedBox(height: 8),
-        if (_estadoHistorial.sinConexion)
-          _avisoSinConexion(
-            recurso: 'Historial',
-            estado: _estadoHistorial,
-            reintentar: () => _seleccionarSolicitud(seleccionada),
-            cargando: _cargandoHistorial,
+    // Mantener todo el historial desplazable para evitar
+    // desbordamientos en pantallas con poca altura.
+    return SingleChildScrollView(
+      key: ValueKey('historial_${seleccionada.id}'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Historial de solicitud #${seleccionada.id}',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-        Expanded(
-          child: _cargandoHistorial
-              ? const IndicadorCargaAnimado(
-                  mensaje: 'Cargando historial...',
-                  compacto: true,
-                )
-              : _errorHistorial != null
-              ? _estadoHistorial.sinConexion
-                    ? const SizedBox.shrink()
-                    : Center(
-                        child: SingleChildScrollView(
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Text(
-                                _errorHistorial!,
-                                textAlign: TextAlign.center,
-                                style: TextStyle(
-                                  color: Theme.of(context).colorScheme.error,
-                                ),
-                              ),
-                              const SizedBox(height: 6),
-                              TextButton.icon(
-                                onPressed: () =>
-                                    _seleccionarSolicitud(seleccionada),
-                                icon: const Icon(Icons.refresh, size: 16),
-                                label: const Text('Reintentar'),
-                              ),
-                            ],
-                          ),
-                        ),
-                      )
-              : _historialSeleccionado.isEmpty
-              ? const Center(child: Text('Sin registros en el historial.'))
-              : ListView.builder(
-                  key: ValueKey('historial_${seleccionada.id}'),
-                  itemCount: _historialSeleccionado.length,
-                  itemBuilder: (context, idx) {
-                    final h = _historialSeleccionado[idx];
 
-                    return AparicionEscalonada(
-                      index: idx,
-                      child: ListTile(
-                        dense: true,
-                        title: Text(_etiquetaAccionHistorial(h.accion)),
-                        subtitle: Text(
-                          '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
-                          ' → '
-                          '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
-                        ),
-                      ),
-                    );
-                  },
+          const SizedBox(height: 8),
+
+          // Mostrar el aviso independiente del historial.
+          if (_estadoHistorial.sinConexion)
+            _avisoSinConexion(
+              recurso: 'Historial',
+              estado: _estadoHistorial,
+              reintentar: () => _seleccionarSolicitud(seleccionada),
+              cargando: _cargandoHistorial,
+            ),
+
+          // Indicador de carga.
+          if (_cargandoHistorial)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: IndicadorCargaAnimado(
+                mensaje: 'Cargando historial...',
+                compacto: true,
+              ),
+            )
+          // Mostrar errores de consulta.
+          else if (_errorHistorial != null) ...[
+            if (!_estadoHistorial.sinConexion)
+              Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    _errorHistorial!,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+
+                  const SizedBox(height: 6),
+
+                  TextButton.icon(
+                    onPressed: () => _seleccionarSolicitud(seleccionada),
+                    icon: const Icon(Icons.refresh, size: 16),
+                    label: const Text('Reintentar'),
+                  ),
+                ],
+              ),
+          ]
+          // Historial sin registros.
+          else if (_historialSeleccionado.isEmpty)
+            const Padding(
+              padding: EdgeInsets.symmetric(vertical: 16),
+              child: Center(child: Text('Sin registros en el historial.')),
+            )
+          // Mostrar los movimientos registrados.
+          else
+            ..._historialSeleccionado.asMap().entries.map((entry) {
+              final idx = entry.key;
+              final h = entry.value;
+
+              return AparicionEscalonada(
+                index: idx,
+                child: ListTile(
+                  dense: true,
+                  title: Text(_etiquetaAccionHistorial(h.accion)),
+                  subtitle: Text(
+                    '${h.estadoAnterior != null ? _etiquetaEstado(h.estadoAnterior!) : '—'}'
+                    ' → '
+                    '${h.estadoNuevo != null ? _etiquetaEstado(h.estadoNuevo!) : '—'}',
+                  ),
                 ),
-        ),
-      ],
+              );
+            }),
+        ],
+      ),
     );
   }
 
@@ -1456,7 +1462,8 @@ class _PanelOperadorState extends State<_PanelOperador> {
               flex: 0,
               child: ConstrainedBox(
                 constraints: BoxConstraints(
-                  maxHeight: size.height * (size.width > size.height ? 0.36 : 0.42),
+                  maxHeight:
+                      size.height * (size.width > size.height ? 0.36 : 0.42),
                 ),
                 child: SingleChildScrollView(
                   child: Column(

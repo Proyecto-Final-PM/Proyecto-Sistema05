@@ -626,7 +626,13 @@ class SolicitudProvider extends ChangeNotifier {
 
       _escriturasInciertas.remove(operacion);
 
-      return true;
+      // Actualizar las evidencias si la solicitud
+      // continúa seleccionada en la pantalla de detalle.
+      if (_solicitudSeleccionada?.id == solicitudId) {
+        await cargarEvidencias(solicitudId);
+      }
+
+      return _sesionVigente(versionSesion);
     } catch (e) {
       if (!_sesionVigente(versionSesion)) return false;
 

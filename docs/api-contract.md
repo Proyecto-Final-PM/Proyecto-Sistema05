@@ -10,8 +10,6 @@ Establece las rutas, métodos HTTP, estructuras JSON, permisos y respuestas que 
 
 ## 2. Configuración general
 
-## 2. Configuración general
-
 **URL base local:** `http://localhost:3000/api`
 
 **URL base de producción:** `https://proyecto-sistema05-production.up.railway.app/api`
@@ -29,7 +27,15 @@ Las rutas de este documento ya incluyen el prefijo `/api`, por lo que no debe du
 - Codificación: UTF-8.
 - Autenticación: JWT mediante Bearer Token.
 
-Los orígenes de Flutter Web deben estar autorizados mediante la variable CORS_ORIGIN del backend.
+Los orígenes de Flutter Web deben estar autorizados mediante la variable `CORS_ORIGIN` del backend. En producción se utiliza Render (`https://proyecto-sistema05.onrender.com`) y se conservan los orígenes locales `http://localhost:8080` y `http://localhost:8081` para pruebas.
+
+| Plataforma | URL base local |
+|---|---|
+| Web y Windows | `http://localhost:3000/api` |
+| Emulador Android | `http://10.0.2.2:3000/api` |
+| Dispositivo físico | `http://IP_DE_LA_PC:3000/api` |
+
+El backend y MySQL se alojan en Railway. Los clientes acceden exclusivamente mediante la API; MySQL utiliza la red privada. La descarga de fotografías devuelve contenido binario con su tipo MIME.
 
 ### 2.1. Resumen de endpoints
 
@@ -98,11 +104,11 @@ Reglas:
 
 - Una solicitud cancelada no puede modificarse, avanzar de estado ni finalizarse.
 
-- Solo se pueden cancelar solicitudes en estado `solicitada` (regla de la versión 1.0).
+- Solo se pueden cancelar solicitudes en estado `solicitada`.
 
 - La cancelación queda registrada en el historial con la acción `cancelacion`.
 
-## 4. Autenticación
+## 4. Autenticación y autorización
 
 Los endpoints protegidos requieren un token JWT en el encabezado:
 
@@ -110,7 +116,7 @@ Los endpoints protegidos requieren un token JWT en el encabezado:
 Authorization: Bearer TOKEN_JWT
 ```
 
-Los endpoints públicos (salud del servidor, registro e inicio de sesión) no requieren token.
+Los endpoints públicos (salud del servidor, salud de MySQL, registro e inicio de sesión) no requieren token.
 
 Los permisos dependen del rol:
 
@@ -120,9 +126,15 @@ Los permisos dependen del rol:
 
 El backend verifica los permisos de forma independiente de las restricciones visuales del frontend. El identificador del usuario siempre se obtiene del token, nunca del body.
 
+### 4.1. Validación del JWT
+
+El token se firma mediante HS256 y contiene el identificador, rol y marcas temporales. Su vigencia se configura mediante `JWT_EXPIRES_IN` (1d en producción). En cada petición protegida se verifica el formato Bearer, firma, expiración, identificador entero positivo, rol permitido y existencia del usuario con el mismo rol en MySQL. Si falla la autenticación se devuelve 401; si MySQL no está disponible puede devolverse 503.
+
+El JWT está firmado, no cifrado. No contiene contraseñas. El cierre de sesión local no revoca un token vigente. No existen endpoints de refresh tokens ni revocación individual general.
+
 ## 5. Formato de errores
 
-Cuando ocurre un error, la API devuelve un código HTTP y un objeto JSON con la misma estructura:
+El formato general de error es el siguiente. `/api/health/db` utiliza la estructura específica de la sección 6.2:
 
 ```json
 {
@@ -134,17 +146,19 @@ Cuando ocurre un error, la API devuelve un código HTTP y un objeto JSON con la 
 |---|---|
 | 200 | Solicitud procesada correctamente |
 | 201 | Recurso creado correctamente |
+| 204 | Preflight CORS autorizado sin contenido |
 | 400 | Datos inválidos o regla de negocio incumplida |
 | 401 | Token ausente, inválido o vencido |
 | 403 | Usuario autenticado sin permisos |
 | 404 | Recurso no encontrado |
 | 409 | Conflicto con el estado actual del recurso |
-| 413 | Archivo demasiado grande |
+| 413 | Cuerpo JSON o archivo demasiado grande |
+| 429 | Límite de peticiones superado |
 | 500 | Error interno del servidor |
 | 503 | Servicio no disponible (no hay conexión con la base de datos) |
-| 429 | Too Many Requests | Se superó el límite de peticiones permitido. |
 
-## Limitación de peticiones y restricciones de seguridad
+
+### 5.1. Limitación de peticiones y restricciones de seguridad
 
 La API establece los siguientes límites:
 
@@ -162,7 +176,9 @@ Cuando se supera un límite, la API devuelve HTTP 429 con la estructura habitual
 }
 ```
 
-El mensaje depende de la operación realizada.
+Los mensajes de registro y carga de evidencias son, respectivamente, `Demasiadas solicitudes de registro. Intenta nuevamente más tarde.` y `Demasiadas solicitudes de carga de evidencias. Intenta nuevamente más tarde.`
+
+Los contadores se almacenan en memoria y se reinician con el proceso. En Railway se utiliza `RATE_LIMIT_RAILWAY=true` para identificar la IP mediante `X-Real-IP` válido, bajo el supuesto de un proxy confiable. Los intentos exitosos de login no permanecen contabilizados.
 
 Las respuestas de las rutas limitadas incluyen los encabezados `RateLimit` y `RateLimit-Policy`. Las respuestas de bloqueo incluyen `Retry-After`.
 
@@ -174,7 +190,17 @@ Restricciones adicionales:
 - Los tokens deben corresponder a usuarios existentes y conservar su rol vigente.
 - Las rutas `/api/prueba/*` no están disponibles en producción.
 
-### Error común 503
+### 5.2. Errores de formato y tamaño
+
+- HTTP 400: `El cuerpo de la petición no es un JSON válido`.
+- HTTP 413: `El cuerpo de la petición supera el tamaño máximo permitido`.
+- HTTP 413: `La imagen supera el tamaño máximo permitido`.
+- HTTP 404: `Ruta no encontrada`.
+- HTTP 500: `Error interno del servidor`.
+
+Las rutas de autenticación utilizan `Cache-Control: no-store`. Los orígenes web no autorizados no reciben `Access-Control-Allow-Origin`; esto no implica necesariamente una respuesta HTTP 403. CORS no sustituye la autenticación.
+
+### 5.3. Error común 503
 
 Los endpoints que dependen de MySQL pueden devolver HTTP 503 cuando se
 identifica un error de conexión con la base de datos o cuando el pool de
@@ -292,6 +318,7 @@ Errores:
 |---|---|
 | 400 | `Los datos de registro son inválidos` |
 | 409 | `El correo ya está registrado` |
+| 429 | `Demasiadas solicitudes de registro. Intenta nuevamente más tarde.` |
 
 Seguridad: la contraseña se guarda como hash (bcrypt). `password_hash` nunca se devuelve.
 
@@ -332,10 +359,13 @@ Errores:
 |---|---|
 | 400 | `El correo y la contraseña son obligatorios` |
 | 401 | `Credenciales incorrectas` |
+| 429 | `Demasiados intentos de inicio de sesión. Intenta nuevamente más tarde.` |
 
 Seguridad: el JWT se firma con `JWT_SECRET`, expira según `JWT_EXPIRES_IN` y contiene el id y el rol del usuario. Nunca se devuelve la contraseña ni su hash.
 
-- El correo se convierte a minúsculas antes de realizar la búsqueda.
+- El correo debe ser válido, admitir hasta 150 caracteres y se convierte a minúsculas antes de realizar la búsqueda.
+- La contraseña debe ser una cadena no vacía.
+- Se realiza una comparación bcrypt auxiliar si el correo no existe.
 - La contraseña no debe superar los 72 bytes.
 - Tanto un correo inexistente como una contraseña incorrecta devuelven el mismo mensaje de error: `Credenciales incorrectas`.
 
@@ -475,7 +505,7 @@ Errores:
 | 401 | Error común |
 | 403 | `No tienes permisos para modificar categorías` |
 | 404 | `Categoría no encontrada` |
-| 409 | `Ya existe otra categoría con ese nombre` ||
+| 409 | `Ya existe otra categoría con ese nombre` |
 
 ## 9. Solicitudes de recolección
 
@@ -592,6 +622,19 @@ Parámetros opcionales:
 | categoria_id | 2 | Filtra por categoría |
 | cancelada | false | Filtra por canceladas o no |
 | usuario_id | 3 | Filtra por usuario (solo `operador`) |
+
+Los filtros de interfaz recomendados son:
+
+| Filtro | Parámetros |
+|---|---|
+| Todas | Sin estado ni cancelación |
+| Solicitadas | `estado=solicitada&cancelada=false` |
+| Aceptadas | `estado=aceptada&cancelada=false` |
+| En recolección | `estado=en_recoleccion&cancelada=false` |
+| Finalizadas | `estado=finalizada&cancelada=false` |
+| Canceladas | `cancelada=true` |
+
+`cancelada` admite únicamente `true` y `false`. No es un valor válido de `estado`. Flutter puede mostrar la etiqueta Cancelada sin alterar el estado original.
 
 Los parámetros se pueden combinar. El resultado se ordena de la solicitud más reciente a la más antigua (`fecha_creacion` descendente).
 
@@ -818,7 +861,7 @@ Respuesta — 200 OK:
 
 Validaciones:
 
-- `cantidad_recolectada` es obligatoria al finalizar, numérica, en kilogramos y mayor que cero.
+- `cantidad_recolectada` es obligatoria al finalizar, de tipo número JSON (no cadena), finita, en kilogramos y mayor que cero.
 
 - No se aceptan cantidades negativas ni iguales a cero.
 
@@ -832,6 +875,7 @@ Errores específicos:
 |---|---|
 | 400 | `La cantidad recolectada debe ser mayor que cero` |
 | 400 | `La cantidad recolectada debe tener máximo dos decimales` |
+| 400 | `La cantidad recolectada no puede superar 99999999.99` |
 | 409 | `Solo pueden finalizarse solicitudes en recolección` |
 
 ### 10.4. Registro en el historial
@@ -918,11 +962,16 @@ Errores:
 
 ## 12. Evidencias fotográficas
 
-Las evidencias son las fotografías asociadas a una solicitud. El usuario sube la foto del material al registrar su solicitud, y el operador puede agregar fotos durante la recolección.
+Las fotografías se asocian a una solicitud. El propietario puede agregar evidencias mientras esté solicitada y no cancelada; el operador puede agregarlas a cualquier solicitud no cancelada.
 
-La imagen se envía con `multipart/form-data`. El servidor guarda el archivo en `backend/uploads/` con un nombre único generado mediante UUID y una extensión correspondiente al formato detectado. Los metadatos se registran en MySQL (tabla `evidencias`, con el nombre del archivo guardado).
+El archivo se recibe mediante `multipart/form-data`, se guarda con nombre UUID y extensión detectada, y sus metadatos se registran en MySQL.
 
-La carpeta `uploads/` se crea automáticamente cuando es necesario y está excluida del control de versiones mediante `.gitignore`.
+| Entorno | Directorio configurado mediante UPLOADS_DIR |
+|---|---|
+| Desarrollo | `backend/uploads/` |
+| Producción | `/data/uploads/` |
+
+En Railway se utiliza un volumen persistente montado en `/data`. El directorio se crea cuando es necesario. Las fotografías no se exponen como archivos estáticos ni se incorporan al repositorio.
 
 ### 12.1. Estructura de una evidencia
 
@@ -969,7 +1018,8 @@ Validaciones:
 - La solicitud existe y no está cancelada.
 - El `usuario` solo puede subir a sus propias solicitudes y solo mientras estén en estado `solicitada`.
 - El `operador` puede subir a cualquier solicitud no cancelada.
-- Se admite únicamente un archivo por petición mediante el campo `imagen`.
+- Se admite únicamente un archivo por petición mediante el campo `imagen`, sin campos multipart adicionales.
+- Cada carga exitosa agrega una evidencia sin reemplazar las anteriores.
 - Los formatos permitidos son JPEG, PNG y WebP.
 - El formato se comprueba mediante las firmas binarias del archivo, no únicamente mediante su extensión o tipo MIME declarado.
 - Tamaño máximo: 5 MB (5,242,880 bytes).
@@ -1002,6 +1052,7 @@ Errores:
 | 404 | `Solicitud no encontrada` |
 | 409 | `No se pueden agregar evidencias a esta solicitud` |
 | 413 | `La imagen supera el tamaño máximo permitido` |
+| 429 | `Demasiadas solicitudes de carga de evidencias. Intenta nuevamente más tarde.` |
 
 ### 12.3. Listar evidencias de una solicitud
 
@@ -1076,28 +1127,45 @@ Errores:
 - Si ocurre un error durante el registro de una evidencia en la base de datos, el backend intenta eliminar el archivo almacenado para evitar archivos huérfanos.
 - La API no permite eliminar evidencias en esta fase.
 
-## 13. Estado de revisión y pendientes
+### 12.6. Integración con Flutter
 
-### 13.1. Aspectos confirmados
+La creación de una solicitud y la carga de una fotografía son operaciones independientes. Primero se realiza `POST /api/solicitudes` y, tras recibir el identificador, `POST /api/solicitudes/:id/evidencias`. Si falla la fotografía, debe conservarse el identificador y reintentarse únicamente la carga, previa comprobación del resultado.
 
-1. **Esquema MySQL:** se verificaron las cinco tablas: usuarios, categorias, solicitudes, evidencias e historial.
+Para editar con una fotografía nueva, se realiza `PUT /api/solicitudes/:id` y, tras confirmar el éxito, se agrega la evidencia mediante POST con el mismo identificador. Después se consulta la lista de evidencias. Si no se selecciona una fotografía nueva, no se requiere la carga.
 
-2. **Relaciones:** se verificaron las llaves foráneas entre las tablas.
+El operador utiliza el mismo endpoint de carga para solicitudes no canceladas. Las fotografías anteriores se conservan. No existe un endpoint de eliminación o reemplazo individual.
 
-3. **Cancelación:** existe el campo `cancelada` de tipo BOOLEAN en solicitudes.
+Ante un resultado incierto, consultar `GET /api/solicitudes/:id/evidencias` antes de autorizar otro intento. No reenviar automáticamente: la API no ofrece una clave de idempotencia para estas operaciones. La compensación mediante rollback y eliminación del archivo no constituye una transacción distribuida. La validación por firma binaria tampoco constituye un análisis exhaustivo de imágenes.
 
-4. **Cantidad recolectada:** se utiliza `DECIMAL(10,2)` y se establece una restricción para cantidades positivas.
+## 13. Estado de implementación y validación
 
-5. **Cuenta de operador:** se agregó al script `seed.sql` con contraseña almacenada mediante hash bcrypt.
+### 13.1. Infraestructura
 
-6. **Categorías:** se agregaron Plástico, Papel, Vidrio y Metal.
+La API dispone de 19 endpoints principales. Las rutas auxiliares `/api/prueba/*` solo están disponibles en desarrollo y pruebas. El backend se despliega desde `main`, con raíz `/backend`, comando `npm start` y healthcheck `/api/health`. MySQL utiliza una cuenta restringida y conexión privada. Las fotografías y MySQL utilizan volúmenes independientes. Flutter Web se publica en Render.
 
-7. **Datos de prueba:** se agregaron dos usuarios y cuatro solicitudes con diferentes estados.
+### 13.2. Resultados reportados
 
-8. **Conexión MySQL:** se implementó el pool de conexiones mediante mysql2.
+| Bloque | Resultado |
+|---|---|
+| Categorías | 15 comprobaciones |
+| Evidencias | 36 comprobaciones |
+| Robustez y recuperación | 24/24 |
+| Despliegue inicial | 8/8 |
+| Seguridad | 94 comprobaciones aprobadas |
+| Integración de producción | 8/8 grupos aprobados |
 
-9. **Salud de la base de datos:** se implementó y probó `GET /api/health/db`.
+Los bloques corresponden a diferentes etapas y pueden contener comprobaciones repetidas; no son una única suite automatizada. Los ocho grupos de producción abarcan autenticación, acceso a solicitudes ajenas, creación de categorías, filtro de canceladas, rechazo de cantidad cero, finalización e historial, carga de evidencias como operador y consulta de archivos.
 
-### 13.2. Seguimiento
+### 13.3. Alcance y mantenimiento
 
-El avance de la implementación se registra en los Issues y en el tablero del proyecto. Los endpoints y reglas de este documento son la referencia para el backend y el frontend. Cualquier cambio posterior se propone mediante un Issue y se refleja en este archivo con un Pull Request, avisando a todo el equipo.
+No se realizaron pruebas exhaustivas de estrés ni una auditoría integral de seguridad. Los contadores de rate limiting son locales al proceso. Las validaciones finales por plataforma y la persistencia tras redespliegues se documentan en las actividades correspondientes.
+
+Los cambios de endpoints, parámetros, respuestas y permisos deben reflejarse en este contrato mediante Issues y Pull Requests. No incluir credenciales reales ni tokens vigentes.
+
+## 14. Documentación relacionada
+
+- [README principal](../README.md)
+- [Documentación del backend](../backend/README.md)
+- [Esquema MySQL](../database/schema.sql)
+- [Datos iniciales](../database/seed.sql)
+- [Variables de entorno](../backend/.env.example)

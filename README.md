@@ -1,7 +1,35 @@
-﻿
-# Sistema de Recolección de Reciclables
+﻿# Sistema de Recolección de Reciclables
 
 Proyecto final de la materia **Programación de Dispositivos Móviles**.
+
+
+## Entregables finales
+
+### Documentación del proyecto
+
+| Documento | Acceso |
+|---|---|
+| Manual de usuario | [Consultar PDF](docs/entregables/Manual-de-Usuario.pdf) |
+| Reporte técnico final | [Consultar PDF](docs/entregables/Reporte-Tecnico-Final.pdf) |
+| Presentación final | [Descargar presentación](docs/entregables/Presentacion-Final.pptx) |
+
+### Acceso y descarga de las aplicaciones
+
+| Plataforma | Formato | Acceso |
+|---|---|---|
+| Android | APK | [Descargar APK](https://github.com/Proyecto-Final-PM/Proyecto-Sistema05/releases/tag/v1.0.0) |
+| Windows | ZIP | [Descargar aplicación ZIP](https://github.com/Proyecto-Final-PM/Proyecto-Sistema05/releases/tag/v1.0.0) |
+| Web | Sitio web | [Abrir aplicación](https://proyecto-sistema05.onrender.com) |
+
+### Instrucciones de instalación
+
+- **Android:** descargar e instalar el archivo APK.
+- **Windows:** descargar y extraer completamente el archivo ZIP y ejecutar la aplicación desde la carpeta extraída.
+- **Web:** acceder directamente desde el navegador.
+
+Las aplicaciones utilizan el backend y la base de datos centralizada desplegados en Railway, por lo que no requieren instalar Node.js ni MySQL localmente.
+
+
 
 ## 1. Descripción
 
@@ -21,6 +49,9 @@ El sistema está diseñado para funcionar en Android, Web y Windows, compartiend
 | API REST | Railway | https://proyecto-sistema05-production.up.railway.app/api |
 | Estado del backend | Railway | https://proyecto-sistema05-production.up.railway.app/api/health |
 | Estado de MySQL | Railway | https://proyecto-sistema05-production.up.railway.app/api/health/db |
+
+
+La dirección base de la API REST se utiliza para realizar peticiones HTTP y no corresponde a una página web de navegación.
 
 Las aplicaciones Android, Web y Windows utilizan la misma API de producción cuando se configuran con su URL base HTTPS.
 
@@ -85,6 +116,8 @@ solicitada → aceptada → en_recoleccion → finalizada
 - Los cambios relevantes quedan registrados en el historial.
 - Las evidencias fotográficas requieren autenticación y permisos de acceso.
 - Las nuevas evidencias se agregan sin eliminar las fotografías anteriores.
+- La incorporación de evidencias fotográficas es opcional tanto al crear como al editar una solicitud.
+
 
 ## 5. Tecnologías utilizadas
 
@@ -181,6 +214,13 @@ Proyecto-Sistema05/
 │   └── seed.sql
 ├── docs/
 │   ├── diagramas/
+│   ├── evidencias/
+│   └── api-contract.md
+│   ├── entregables/
+│   │   ├── Manual-de-Usuario.pdf
+│   │   ├── Reporte-Tecnico-Final.pdf
+│   │   └── Presentacion-Final.pptx
+│   ├── frontend.md
 │   └── api-contract.md
 ├── .github/
 ├── .gitignore
@@ -651,6 +691,14 @@ Desde el directorio frontend:
 flutter analyze
 flutter test
 ```
+
+Resultado final de las pruebas automatizadas:
+
+| Prueba | Resultado |
+|---|---|
+| Pruebas automatizadas de Flutter | 217/217 aprobadas |
+
+Las pruebas abarcan autenticación, manejo de estado, formularios, administración, modelos, persistencia local y conectividad.
 
 Las pruebas específicas de Android, Web y Windows se documentan mediante las evidencias correspondientes a cada plataforma.
 

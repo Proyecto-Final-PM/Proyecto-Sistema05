@@ -413,7 +413,10 @@ void main() {
     api.listar = (parametros) =>
         parametros['q'] == 'anterior' ? anterior.future : actual.future;
 
-    final busqueda = find.byType(TextField);
+    final busqueda = find.widgetWithText(
+      TextField,
+      'Buscar por descripción o dirección',
+    );
 
     await tester.enterText(busqueda, 'anterior');
     await tester.pump();
@@ -464,8 +467,16 @@ void main() {
 
     api.listar = (_) async => throw ApiException('Consulta fallida');
 
-    await pulsar(tester, 'Todas');
-    await pulsar(tester, 'Vidrio');
+    final filtroCategoria = find.byType(
+      DropdownButtonFormField<int?>,
+    ).last;
+
+    await tester.ensureVisible(filtroCategoria);
+    await tester.tap(filtroCategoria);
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Vidrio').last);
+    await tester.pumpAndSettle();
 
     expect(api.consultas.last['categoria_id'], 2);
 
